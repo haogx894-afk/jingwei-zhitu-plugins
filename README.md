@@ -10,7 +10,7 @@
 | DeepSeek Harness，想直接试绘图 | [DSH 本地绘图体验版](dsh/README.md#本地绘图体验版) | 本机，按 DSH 会话区分 |
 | DeepSeek Harness，需要服务端工程、审批下载 DEM 或科研配方 | [DSH 服务版](dsh/README.md#服务版) | 自行部署的经纬知图服务 |
 
-两个本地版都内置 RustGIS 引擎，使用者无需启动 Docker。当前提供候选源码和构建说明，公开下载包仍在准备中。[发布进度](RELEASE.md)
+两个本地版都内置 RustGIS 引擎，使用者无需启动 Docker。当前提供两个宿主版本的源码和构建说明。可直接安装的下载包仍在准备中。[发布进度](RELEASE.md)
 
 ## 第一次画一张坡度图
 

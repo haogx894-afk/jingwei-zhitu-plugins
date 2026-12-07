@@ -8,4 +8,4 @@
 | 外部 GIS 插件目录 | 锁文件列出上游地址与校验信息，服务版可在构建时下载 | [来源清单](dsh/plugins/catalog.lock.json)。分发预装或镜像包前逐项核对所含文件及许可 |
 | 前后端依赖 | 按版本锁定 | 各版本的许可证随上游发行物提供，见 [DSH 前端锁文件](dsh/frontend/package-lock.json)、[后端锁文件](dsh/backend/uv.lock) 和[玻尔前端锁文件](bohrium/frontend/package-lock.json) |
 
-应用沿用了 [AI Picture Editor](https://github.com/haogx894-afk/ai-picture-editor/tree/5eff2e3ce61d6774621eadad2d498b45fce6fd3b) 的部分代码。该上游版本未标明根许可证。经纬知图自有代码采用 [Apache-2.0](LICENSE)，从 AI Picture Editor 承继部分的再分发授权仍待权利人确认。桌面宿主由用户另外安装。
+应用沿用了 [AI Picture Editor](https://github.com/haogx894-afk/ai-picture-editor/tree/5eff2e3ce61d6774621eadad2d498b45fce6fd3b) 的部分代码。该上游版本未标明根许可证。项目维护者已确认，原作者允许这些承继代码随经纬知图公开分发。仓库根目录的 [Apache-2.0](LICENSE) 适用于经纬知图自有代码。桌面宿主由用户另外安装。

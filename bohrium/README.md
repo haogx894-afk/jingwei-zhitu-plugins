@@ -21,4 +21,4 @@ python3 integrations/scix/standalone/build.py ../artifacts/jwzt-workbench-0.1.0-
   --bohrium-wasm "$BOHRIUM_WASM"
 ```
 
-基础 web-host 的上游提交和补丁见 [DSH 引擎构建脚本](../dsh/scripts/build_rustgis_web.py)。在匹配的已打补丁源码上另行应用 [玻尔引擎补丁](integrations/scix/standalone/bohrium-engine.patch)，用 wasm-bindgen 0.2.129 生成玻尔专用 JS/WASM。打包脚本会逐项校验固定摘要。候选分支尚未从全新机器重建两套引擎，现有安装包的核验范围见[发布记录](../RELEASE.md)。
+基础 web-host 的上游提交和补丁见 [DSH 引擎构建脚本](../dsh/scripts/build_rustgis_web.py)。在匹配的已打补丁源码上另行应用 [玻尔引擎补丁](integrations/scix/standalone/bohrium-engine.patch)，用 wasm-bindgen 0.2.129 生成玻尔专用 JS/WASM。打包脚本会逐项校验固定摘要。本次源码发布尚未从全新机器重建两套引擎，现有安装包的核验范围见[发布记录](../RELEASE.md)。
