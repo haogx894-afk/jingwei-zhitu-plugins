@@ -14,6 +14,6 @@
 
 构建专用引擎时，在用于当前 web-host 版本的 RustGIS 已打补丁源码副本上运行 `git apply <本目录>/bohrium-engine.patch`，再沿用该版本的 `cargo build --release --locked --target wasm32-unknown-unknown -p rustgis-web` 和 wasm-bindgen 0.2.129 的 `--target web --out-name rustgis-web` 构建参数。保留原版 web-host 目录用于校验基础资源。
 
-源码构建步骤见本发行树的 [玻尔版说明](../../../README.md)。
+源码构建步骤见本发行树的 [玻尔版说明](../../../README.zh-CN.md)。
 
 迁移旧工程时继承备份中的地图、图层、布局与已知修订号。旧服务里的历史命名版本、以前导出的文件和科研回执仍在原存储。新导出的文件会列在本机工作台的「导出记录」中，关闭再打开后也可下载；PNG、PDF 可预览。
