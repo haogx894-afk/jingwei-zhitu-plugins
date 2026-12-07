@@ -1,0 +1,40 @@
+/* Approved compact assistant: native map UI stays untouched. */
+.gis-assistant .compact-header{height:42px;min-height:42px;padding:0 10px;gap:2px}
+.gis-assistant .compact-header .icon-btn{width:27px;height:28px;padding:4px;border:0;background:none}
+.gis-assistant .assistant-identity{display:flex;align-items:center;gap:9px;min-width:0}
+.gis-assistant .assistant-identity strong{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.gis-assistant .compact-header .compact-model{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;border:0;background:none;padding:2px;color:#718097}
+.gis-assistant .composer{padding:8px 10px}
+.gis-assistant .box{padding:5px 7px;border-radius:9px}
+.gis-assistant .box textarea{font-size:14px;height:55px;max-height:140px;padding:5px}
+.gis-assistant .box-foot .send{padding:4px 9px;font-size:12px}
+.gis-assistant .box.drop-target{border:1px dashed #5b91eb}
+.gis-assistant .attachment-tray{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:3px;max-height:146px;overflow:auto}
+.gis-assistant .attachment-chip{display:flex;min-width:0;border:1px solid #cdd6e2;border-radius:5px}
+.gis-assistant .attachment-chip>button:first-child{display:flex;justify-content:flex-start;flex:1;min-width:0;padding:4px 6px;font-size:11px;gap:5px}
+.gis-assistant .attachment-filename{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.gis-assistant .attachment-chip small{font-size:10px;white-space:nowrap;color:#708297}
+.gis-assistant .attachment-chip>button:last-child{width:24px;padding:2px}
+.gis-assistant .attachment-chip .icon{width:13px;height:13px}
+.gis-assistant .attachment-manage{font-size:10px;justify-content:flex-start;padding:2px 5px;color:#5280c4}
+.gis-assistant .attachment-local{font-size:11px;justify-content:flex-start;min-width:0}.gis-assistant .attachment-local span{overflow:hidden;text-overflow:ellipsis}
+.gis-assistant .attachment-inline-error,.gis-assistant .attachment-progress{font-size:12px;display:flex;align-items:center;gap:7px;padding:3px 4px 7px}.gis-assistant .attachment-inline-error{color:#b17f34}.gis-assistant .attachment-inline-error button{margin-left:auto}
+.gis-assistant .attachment-modal .modal-card{max-width:700px;width:calc(100vw - 32px);max-height:85dvh;overflow:auto}
+.gis-assistant .attachment-modal .modal-head h2{font-size:18px}
+.gis-assistant .attachment-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:8px 0;font-size:12px}
+.gis-assistant .attachment-actions a{color:#5280c4;text-decoration:underline}
+.gis-assistant .attachment-option{display:flex;align-items:center;gap:7px;margin:8px 0;font-size:12px}
+.gis-assistant .attachment-option input,.gis-assistant .attachment-heading input{width:14px;height:14px;accent-color:#5280c4}
+.gis-assistant .attachment-help{font-size:12px;color:#7a8799}
+.gis-assistant .attachment-list article{padding:13px 0;border-bottom:1px solid #ced7e3;overflow-wrap:anywhere}
+.gis-assistant .attachment-list small{display:block;font-size:11px;color:#7a8799;margin:4px 0}
+.gis-assistant .attachment-list details{font-size:12px;margin:8px 0}.gis-assistant .attachment-list summary{cursor:pointer}
+.gis-assistant .attachment-heading{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:12px}
+.gis-assistant .attachment-heading label{display:flex;align-items:center;gap:7px;min-width:0}.gis-assistant .attachment-heading strong{font-size:14px}
+.gis-assistant .attachment-heading>span{white-space:nowrap;color:#718097;font-size:11px}
+.gis-assistant .attachment-warning,.gis-assistant [data-stage=failed]{color:#b17f34}
+.gis-assistant .attachment-table{overflow:auto}.gis-assistant .attachment-table td{font-size:12px;text-align:left;font-weight:400}
+.square-progress{position:relative;width:16px;height:16px;display:inline-block;flex:none}.square-progress i{position:absolute;width:3px;height:3px;background:currentColor;animation:attachment-snake .96s linear infinite}.square-progress i:nth-child(1){left:0;top:0}.square-progress i:nth-child(2){left:6px;top:0}.square-progress i:nth-child(3){left:12px;top:0}.square-progress i:nth-child(4){left:12px;top:6px}.square-progress i:nth-child(5){left:12px;top:12px}.square-progress i:nth-child(6){left:6px;top:12px}.square-progress i:nth-child(7){left:0;top:12px}.square-progress i:nth-child(8){left:0;top:6px}@keyframes attachment-snake{0%,100%{opacity:1}75%{opacity:.15}}
+.native-site[data-native-theme=dark] .gis-assistant .attachment-chip,.native-site[data-native-theme=dark] .gis-assistant .attachment-list article{border-color:#333}
+@media(max-width:1100px){.gis-assistant .compact-header .compact-model{display:none}}
+@media(prefers-reduced-motion:reduce){.square-progress i{animation:none;opacity:.6}}

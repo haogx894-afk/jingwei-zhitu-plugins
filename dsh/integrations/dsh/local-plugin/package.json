@@ -1,0 +1,14 @@
+{
+  "name": "@jwzt/dsh-workbench-local",
+  "version": "0.1.0-trial.2",
+  "private": true,
+  "description": "经纬知图本地绘图体验版：无需经纬知图服务、Docker 或账号，数据保存在本机。",
+  "type": "module",
+  "main": "index.js",
+  "exports": { ".": "./index.js", "./client": "./client.js", "./package.json": "./package.json" },
+  "files": ["*.js", "site", "dist/engine", "dist/cartography-skills.json", "cordis.patch.yml", "README.md"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-layout"] }
+  }
+}

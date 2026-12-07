@@ -1,0 +1,517 @@
+diff --git a/apps/rustgis-web/src/web.rs b/apps/rustgis-web/src/web.rs
+index 753985d..b3b6ebf 100644
+--- a/apps/rustgis-web/src/web.rs
++++ b/apps/rustgis-web/src/web.rs
+@@ -469,7 +469,7 @@ impl Embed {
+                         Ok(serde_json::json!({"fonts":fonts,"serif":rustgis_engine::render::fonts::serif_available(),"indexing":all.is_none()}))
+                     } else if flag(&query(), "agent-host") && command == "ui.hostPreview" {
+                         app.session.active_layout.ok_or_else(|| "Open a layout first".to_string()).and_then(|li| {
+-                            rustgis_engine::cmd::layout::layout_svg(&mut app.session, li, 96.0).map(|svg| serde_json::json!({"svg":svg}))
++                            rustgis_engine::cmd::layout::layout_preview_svg(&mut app.session, li).map(|svg| serde_json::json!({"svg":svg}))
+                         })
+                     } else if flag(&query(), "agent-host") && command == "ui.hostWorkbench" {
+                         if let Some(action) = params["view"].as_str() { app.layout.host_zoom(action); }
+diff --git a/crates/engine/src/cmd/layout.rs b/crates/engine/src/cmd/layout.rs
+index 7d360ce..f45c03e 100644
+--- a/crates/engine/src/cmd/layout.rs
++++ b/crates/engine/src/cmd/layout.rs
+@@ -3632,6 +3632,7 @@ pub fn layout_bytes(s: &mut Session, li: usize, pdf: bool, dpi: f64, all: bool)
+                     None => info.as_ref().map(|i| i.1.clone()).unwrap_or_default(),
+                 },
+             };
++            rustgis_render::layout::check_export(layout, &s.project.maps, dpi, &info)?;
+             // Each page is kept as vectors (its pictures compressed) as soon as it's drawn, within
+             // a memory budget.
+             if pdf {
+@@ -3768,6 +3769,15 @@ pub(crate) fn export_work(s: &Session, p: &Value) -> Result<super::exports::Work
+ /// The layout `li` as it is now (a map series at its current page) as SVG, kept as vectors with
+ /// pictures at `dpi`; a frame too large for vectors is a picture, and the export says so.
+ pub fn layout_svg(s: &mut Session, li: usize, dpi: f64) -> Result<String, String> {
++    svg(s, li, dpi, true)
++}
++
++/// Previews can show overflow so it can be fixed before exporting.
++pub fn layout_preview_svg(s: &mut Session, li: usize) -> Result<String, String> {
++    svg(s, li, 96.0, false)
++}
++
++fn svg(s: &mut Session, li: usize, dpi: f64, exporting: bool) -> Result<String, String> {
+     let dpi = if dpi.is_finite() { dpi.clamp(36.0, 600.0) } else { 150.0 };
+     let current = s.project.layouts.get(li).ok_or("no layout")?.series.as_ref().map_or(0, |sr| sr.page);
+     let series = series_info(s, li, current);
+@@ -3778,6 +3788,9 @@ pub fn layout_svg(s: &mut Session, li: usize, dpi: f64) -> Result<String, String
+     };
+     // Rendering borrows the current layout; it does not step or modify the series page.
+     let layout = s.project.layouts.get(li).ok_or("no layout")?;
++    if exporting {
++        rustgis_render::layout::check_export(layout, &s.project.maps, dpi, &info)?;
++    }
+     let (text, pictured) = rustgis_render::svg::layout_svg(layout, &mut s.project.maps, dpi, &info)
+         .ok_or("could not draw the page; check its map sources and export size")?;
+     pictured_notices(s, &pictured, &[]);
+diff --git a/crates/engine/src/cmd/share.rs b/crates/engine/src/cmd/share.rs
+index 63b8cb8..225c6a2 100644
+--- a/crates/engine/src/cmd/share.rs
++++ b/crates/engine/src/cmd/share.rs
+@@ -9,7 +9,7 @@ use rustgis_render::View;
+ use serde_json::{Value, json};
+ 
+ use super::exports::{Work, Wrote};
+-use super::{f, need_layer, ps};
++use super::{f, need_layer, need_layers, ps};
+ use crate::{CommandSpec as C, Session};
+ 
+ /// The map export binds exactly the map and tile routes the worker will copy.
+@@ -19,6 +19,12 @@ fn map_inputs(s: &super::InputContext<'_>, _: &Value) -> Result<super::Inputs, S
+ 
+ pub fn commands() -> Vec<C> {
+     vec![
++        C::new("share.renderCoverage", "Audit Feature Coverage", "Publish › Output", coverage)
++            .roles(&[])
++            .effects(crate::policy::Effects::NONE)
++            .when(need_layers)
++            .view()
++            .params(r#"{"width"?: "output width in points at 96 dpi", "height"?: "output height in points at 96 dpi", "dpi"?: "48..600 (default 96)"}"#),
+         C::new("share.exportMap", "Export Map", "Publish › Output", |s, p| {
+             // A style added with its own view: the export waits for it to load, as it does for
+             // tiles. The app runs it here, not on a thread, while one loads.
+@@ -70,6 +76,30 @@ pub fn commands() -> Vec<C> {
+     ]
+ }
+ 
++fn coverage(s: &mut Session, p: &Value) -> crate::CmdResult {
++    let map = s.map();
++    let view = export_view(map.camera, s.view_size, f(p, "width"), f(p, "height"), f(p, "dpi"));
++    fits_pixels(&view, false)?;
++    let layers: Vec<Value> = rustgis_render::feature_coverage(map, &view)?.into_iter().map(|c| {
++        json!({
++            "layer": c.layer, "name": c.name, "total": c.total,
++            "eligible": c.reason.is_none().then_some(c.eligible),
++            "drawn": c.reason.is_none().then_some(c.drawn),
++            "reason": c.reason,
++        })
++    }).collect();
++    let (width, height) = view.pixel_size();
++    Ok(json!({
++        "width": width, "height": height,
++        "definitions": {
++            "total": "当前图层载入的全部矢量要素",
++            "eligible": "通过图层可见性、透明度、比例尺、定义查询、时间与显示筛选的要素",
++            "drawn": "通过本次平面渲染的视窗与几何检查并提交绘制的要素，包含渲染留边"
++        },
++        "layers": layers,
++    }))
++}
++
+ /// A GeoPackage export's table, from `mode` and `tableName`, which only a GeoPackage (extension
+ /// `ext`) takes; the front end checks a request with it before asking for a file.
+ pub fn gpkg_table(p: &Value, ext: &str) -> Result<GpkgTable, String> {
+diff --git a/crates/engine/tests/host_render_qa.rs b/crates/engine/tests/host_render_qa.rs
+new file mode 100644
+index 0000000..8dfcc32
+--- /dev/null
++++ b/crates/engine/tests/host_render_qa.rs
+@@ -0,0 +1,72 @@
++use rustgis_engine::data::{Coord, Dataset, Field, FieldType, Geometry, GeometryType, Value};
++use rustgis_engine::map::{Rgba, layout::ElementKind};
++use rustgis_engine::{Project, Session, cmd::layout};
++use serde_json::json;
++
++#[test]
++fn layout_export_checks_expanded_text_and_map_reference() {
++    let mut s = Session::new(Project::new("export QA"));
++    s.run("layout.new", &json!({"name":"Print", "template":"map"})).unwrap();
++    let sheet = &mut s.project.layouts[0];
++    sheet.width = 210.0;
++    sheet.height = 150.0;
++    sheet.elements.clear();
++    let black = Rgba::rgb(0, 0, 0);
++    let title = sheet.add("Heading", (5.0, 5.0, 100.0, 12.0), ElementKind::text("Short heading", 18.0, black, true));
++
++    assert!(layout::layout_bytes(&mut s, 0, false, 96.0, false).unwrap().starts_with(b"\x89PNG"));
++    assert!(layout::layout_bytes(&mut s, 0, true, 96.0, false).unwrap().starts_with(b"%PDF"));
++    assert!(layout::layout_svg(&mut s, 0, 96.0).unwrap().contains("Short heading"));
++
++    // A dynamic token fits on its own, but its expansion on this layout does not.
++    let sheet = &mut s.project.layouts[0];
++    sheet.name = "A very long name for the page ".repeat(11);
++    sheet.element_mut(title).unwrap().kind = ElementKind::text("{layout}", 18.0, black, true);
++    for pdf in [false, true] {
++        let error = layout::layout_bytes(&mut s, 0, pdf, 96.0, false).unwrap_err();
++        assert!(error.contains("Heading") && error.contains("文字超出"), "{error}");
++    }
++    assert!(layout::layout_svg(&mut s, 0, 96.0).unwrap_err().contains("Heading"));
++    assert!(layout::layout_preview_svg(&mut s, 0).is_ok());
++
++    let sheet = &mut s.project.layouts[0];
++    sheet.element_mut(title).unwrap().visible = false;
++    let frame = serde_json::from_value(json!({"MapFrame": {
++        "map": "Missing map", "center": {"x": 0, "y": 0}, "scale": 10_000_000
++    }})).unwrap();
++    sheet.add("Study area", (5.0, 20.0, 100.0, 120.0), frame);
++    let error = layout::layout_bytes(&mut s, 0, false, 96.0, false).unwrap_err();
++    assert!(error.contains("Study area") && error.contains("Missing map"), "{error}");
++}
++
++#[test]
++fn render_coverage_separates_filter_and_view_culling_per_layer() {
++    let mut s = Session::new(Project::new("coverage QA"));
++    let mut all = Dataset::new("All", GeometryType::Point, vec![Field::new("selected", FieldType::Integer)]);
++    all.push(Some(Geometry::Point(Coord::new(0.01, 0.01))), vec![Value::Int(1)]);
++    all.push(Some(Geometry::Point(Coord::new(60.0, 20.0))), vec![Value::Int(0)]);
++    all.push(None, vec![Value::Int(1)]);
++    let layer = s.map_mut().add_dataset(all);
++    let mut highlight = Dataset::new("Highlight", GeometryType::Point, vec![]);
++    highlight.push(Some(Geometry::Point(Coord::new(0.01, 0.01))), vec![]);
++    let overlay = s.map_mut().add_dataset(highlight);
++    s.run("map.zoomToExtent", &json!({"extent":[-0.1,-0.1,0.1,0.1]})).unwrap();
++    let before = serde_json::to_value(&s.project).unwrap();
++    let result = s.run("share.renderCoverage", &json!({"width":400,"height":300})).unwrap();
++    fn counts(result: &serde_json::Value, id: u32) -> [u64; 3] {
++        let row = result["layers"].as_array().unwrap().iter().find(|l| l["layer"] == id).unwrap();
++        ["total", "eligible", "drawn"].map(|key| row[key].as_u64().unwrap())
++    }
++    assert_eq!(counts(&result, layer), [3, 3, 1]);
++    assert_eq!(counts(&result, overlay), [1, 1, 1]);
++    assert_eq!(serde_json::to_value(&s.project).unwrap(), before);
++
++    s.run("layer.definitionQuery", &json!({"layer":layer,"where":"selected = 1"})).unwrap();
++    let filtered = s.run("share.renderCoverage", &json!({"width":400,"height":300})).unwrap();
++    assert_eq!(counts(&filtered, layer), [3, 2, 1]);
++
++    s.map_mut().layer_mut(layer).unwrap().visible = false;
++    let hidden = s.run("share.renderCoverage", &json!({"width":400,"height":300})).unwrap();
++    assert_eq!(counts(&hidden, layer), [3, 0, 0]);
++    assert_eq!(counts(&hidden, overlay), [1, 1, 1]);
++}
+diff --git a/crates/render/src/layout.rs b/crates/render/src/layout.rs
+index 3b4d94a..982ff59 100644
+--- a/crates/render/src/layout.rs
++++ b/crates/render/src/layout.rs
+@@ -86,6 +86,68 @@ pub fn render_drawing(
+     Some((drawing, pictured))
+ }
+ 
++/// Check visible layout text against the ink that will be exported, including expanded page variables.
++pub fn check_export(layout: &Layout, maps: &[Map], dpi: f64, info: &PageInfo) -> Result<(), String> {
++    let (w, h, k) = page_geometry(layout, dpi);
++    let ppp = k / PT_PER_MM;
++    let first = layout.first_frame().and_then(|id| layout.element(id)).and_then(|e| {
++        let ElementKind::MapFrame { map, center, scale, bearing, pitch, .. } = &e.kind else { return None };
++        let m = &maps[map_index(maps, map)?];
++        Some((m, frame_camera(m, *center, *scale, *bearing, *pitch)))
++    });
++
++    for e in layout.elements.iter().filter(|e| e.visible) {
++        let rect = Rect::from_xywh((e.x * k) as f32, (e.y * k) as f32, ((e.w * k) as f32).max(1.0), ((e.h * k) as f32).max(1.0));
++        let issue = match &e.kind {
++            ElementKind::MapFrame { map, .. } if map_index(maps, map).is_none() => {
++                format!("地图框引用的地图「{map}」不存在，请重新选择地图")
++            }
++            ElementKind::MapFrame { .. }
++                if rect.is_none_or(|r| r.right() <= 0.0 || r.bottom() <= 0.0 || r.x() >= w as f32 || r.y() >= h as f32) => {
++                "地图框在纸张外，请将它移回页面".into()
++            }
++            ElementKind::Text { text: t, size, color, bold, italic, align, letter_spacing, font, font_name } if color.0[3] != 0 => {
++                let s = expand(t, layout, info, first);
++                if s.trim().is_empty() {
++                    continue;
++                }
++                let style = TextStyle::new(*bold, *italic, *font, font_name.as_deref(), *align, *letter_spacing);
++                let fits = rect.is_some_and(|r| {
++                    let (px, spacing) = style.pixels(*size as f32, ppp);
++                    // Allow one logical pixel for rounding and ordinary glyph overhang.
++                    let tolerance = ppp as f32;
++                    let mut y = r.y() + px * 0.6;
++                    for (i, line) in s.lines().enumerate() {
++                        if !line.trim().is_empty()
++                            && let Some(ink) = text::styled_outline(line, style.left(r, line, px, spacing), y, px, style.face, spacing)
++                        {
++                            let b = ink.bounds();
++                            if i >= MAX_TEXT_LINES
++                                || y > r.bottom() + px
++                                || b.left() < r.left().max(0.0) - tolerance
++                                || b.top() < r.top().max(0.0) - tolerance
++                                || b.right() > r.right().min(w as f32) + tolerance
++                                || b.bottom() > r.bottom().min(h as f32) + tolerance
++                            {
++                                return false;
++                            }
++                        }
++                        y += px * 1.25;
++                    }
++                    true
++                });
++                if fits {
++                    continue;
++                }
++                "文字超出版面或文字框，请扩大文字框、减小字号或手动换行".into()
++            }
++            _ => continue,
++        };
++        return Err(format!("导出检查未通过（第 {} 页，「{}」 #{}）：{issue}", info.page, e.name, e.id));
++    }
++    Ok(())
++}
++
+ /// Page pixel dimensions and the shared millimetre scale, capped to the renderer's budget.
+ pub(crate) fn page_geometry(layout: &Layout, dpi: f64) -> (u32, u32, f64) {
+     let ppp = (if dpi.is_finite() { dpi } else { 96.0 } / 96.0).clamp(0.25, 8.0);
+@@ -342,12 +404,7 @@ fn draw_page(
+             ElementKind::Text { text: t, size, color, bold, italic, align, letter_spacing, font, font_name } => {
+                 let first = layout.first_frame().and_then(frame);
+                 let s = expand(t, layout, info, first.and_then(|f| maps.get(f.1).map(|m| (m, f.2))));
+-                // An installed family by name (#762), else its generic one. The app doesn't wait
+-                // for the font index while it is being built; a script or the command line builds
+-                // it now (`families::find_ready`).
+-                let family = font_name.as_deref().and_then(crate::families::find_ready);
+-                let face = text::Face { bold: *bold, italic: *italic, serif: *font == rustgis_map::layout::FontFamily::Serif, family };
+-                let style = TextStyle { face, align: *align, spacing: *letter_spacing as f32 };
++                let style = TextStyle::new(*bold, *italic, *font, font_name.as_deref(), *align, *letter_spacing);
+                 text_block(&mut pm, r, &s, *size as f32, *color, style, ppp);
+             }
+             ElementKind::Picture { image } => {
+@@ -2098,6 +2155,33 @@ struct TextStyle {
+     spacing: f32,
+ }
+ 
++impl TextStyle {
++    fn new(bold: bool, italic: bool, font: rustgis_map::layout::FontFamily, name: Option<&str>, align: TextAlign, spacing: f64) -> Self {
++        let family = name.and_then(crate::families::find_ready);
++        let face = text::Face { bold, italic, serif: font == rustgis_map::layout::FontFamily::Serif, family };
++        Self { face, align, spacing: spacing as f32 }
++    }
++
++    fn pixels(self, size: f32, ppp: f64) -> (f32, f32) {
++        let points_to_pixels = (96.0 / 72.0) * ppp as f32;
++        (size.clamp(2.0, 400.0) * points_to_pixels, self.spacing * points_to_pixels)
++    }
++
++    fn left(self, r: Rect, line: &str, px: f32, spacing: f32) -> f32 {
++        match self.align {
++            TextAlign::Left => r.x(),
++            aligned => {
++                // Align to the ink, including italic overhang and negative spacing.
++                let (ink_left, ink_right) = text::styled_extent(line, px, self.face, spacing);
++                let free = r.width() - (ink_right - ink_left);
++                r.x() + if aligned == TextAlign::Center { free / 2.0 } else { free } - ink_left
++            }
++        }
++    }
++}
++
++const MAX_TEXT_LINES: usize = 200;
++
+ /// The distance between two lines of text at `size` points, in mm, as [`text_block`] sets them.
+ pub fn line_pitch_mm(size: f64) -> f64 {
+     size.clamp(2.0, 400.0) * 1.33 * 1.25 * 25.4 / 96.0
+@@ -2107,25 +2191,13 @@ pub fn line_pitch_mm(size: f64) -> f64 {
+ /// centred or right-aligned line wider than the element runs out past its left edge, as a
+ /// left-aligned one runs past its right.
+ fn text_block(pm: &mut Canvas, r: Rect, s: &str, size: f32, color: Rgba, style: TextStyle, ppp: f64) {
+-    let px = size.clamp(2.0, 400.0) * (96.0 / 72.0) * ppp as f32;
+-    // Letter spacing is in points, as the size is.
+-    let spacing = style.spacing * (96.0 / 72.0) * ppp as f32;
++    let (px, spacing) = style.pixels(size, ppp);
+     let mut y = r.y() + px * 0.6;
+-    for line in s.lines().take(200) {
+-        if y > r.y() + r.height() + px {
++    for line in s.lines().take(MAX_TEXT_LINES) {
++        if y > r.bottom() + px {
+             break;
+         }
+-        // Centred and right-aligned lines are placed by the ink they draw (italic overhang and a
+-        // negative spacing included), which an advance doesn't measure; left-aligned ones start
+-        // at the edge as plain text always has.
+-        let left = match style.align {
+-            TextAlign::Left => r.x(),
+-            aligned => {
+-                let (ink_left, ink_right) = text::styled_extent(line, px, style.face, spacing);
+-                let free = r.width() - (ink_right - ink_left);
+-                r.x() + if aligned == TextAlign::Center { free / 2.0 } else { free } - ink_left
+-            }
+-        };
++        let left = style.left(r, line, px, spacing);
+         text::styled_at(pm, line, left, y, px, color, style.face, spacing);
+         y += px * 1.25;
+     }
+diff --git a/crates/render/src/lib.rs b/crates/render/src/lib.rs
+index fa90d63..4fbdb95 100644
+--- a/crates/render/src/lib.rs
++++ b/crates/render/src/lib.rs
+@@ -1773,7 +1773,7 @@ fn render_any(map: &mut Map, view: &View, full_res_rasters: bool, backend: Backe
+     // The globe turns and tilts itself (`Globe`): one frame.
+     if map.projection.is_globe() {
+         let view = View { camera, ..*view };
+-        return render_frame(map, &view, full_res_rasters, backend, Labels::Own, false);
++        return render_frame(map, &view, full_res_rasters, backend, Labels::Own, false, None);
+     }
+     {
+         let view = View { camera, ..*view };
+@@ -1790,7 +1790,7 @@ fn render_any(map: &mut Map, view: &View, full_res_rasters: bool, backend: Backe
+             return render_turned(map, &view, full_res_rasters, record).map(RenderOutput::Cpu);
+         }
+     }
+-    render_frame(map, view, full_res_rasters, backend, Labels::Own, record)
++    render_frame(map, view, full_res_rasters, backend, Labels::Own, record, None)
+ }
+ 
+ /// Persisted local Shapefiles can require complete traversal before a handle is opened.
+@@ -2029,7 +2029,7 @@ fn render_tilted(map: &mut Map, view: &View, full_res_rasters: bool, sources_rea
+     for (i, b) in bands_of.into_iter().enumerate() {
+         let v = band_view(view, &b);
+         let Some(RenderOutput::Cpu(r)) =
+-            render_frame(map, &v, full_res_rasters, Backend::Cpu, Labels::Tilted(view, &mut candidates), false)
++            render_frame(map, &v, full_res_rasters, Backend::Cpu, Labels::Tilted(view, &mut candidates), false, None)
+         else {
+             let scale = map.ground_res_at(&v.camera) / rustgis_geom::PIXEL_M;
+             let complete = sources_ready
+@@ -2288,7 +2288,7 @@ fn gpu_turned(map: &mut Map, view: &View, full_res_rasters: bool, sources_ready:
+     if view.camera.pitch == 0.0 {
+         let (bw, bh) = view.camera.rotated_size(view.width, view.height);
+         let north = View { width: bw.ceil() + 2.0, height: bh.ceil() + 2.0, camera: Camera { bearing: 0.0, ..view.camera }, ..*view };
+-        let Some(RenderOutput::Gpu(scene)) = render_frame(map, &north, full_res_rasters, Backend::Gpu, Labels::Turned(view), false) else {
++        let Some(RenderOutput::Gpu(scene)) = render_frame(map, &north, full_res_rasters, Backend::Gpu, Labels::Turned(view), false, None) else {
+             return None;
+         };
+         if pictures(&scene.cmds) || scene.labels.iter().any(|l| l.icon.is_some()) {
+@@ -2308,7 +2308,7 @@ fn gpu_turned(map: &mut Map, view: &View, full_res_rasters: bool, sources_ready:
+     for (i, b) in bands.iter().enumerate() {
+         let v = band_view(view, b);
+         let Some(RenderOutput::Gpu(scene)) =
+-            render_frame(map, &v, full_res_rasters, Backend::Gpu, Labels::Tilted(view, &mut candidates), false)
++            render_frame(map, &v, full_res_rasters, Backend::Gpu, Labels::Tilted(view, &mut candidates), false, None)
+         else {
+             plain = false;
+             break;
+@@ -3111,7 +3111,7 @@ fn sample_band(v: &View, pm: &Pixmap, m: Coord) -> Option<[f32; 4]> {
+ fn render_turned(map: &mut Map, view: &View, full_res_rasters: bool, record: bool) -> Option<Rendered> {
+     let (bw, bh) = view.camera.rotated_size(view.width, view.height);
+     let north = View { width: bw.ceil() + 2.0, height: bh.ceil() + 2.0, camera: Camera { bearing: 0.0, ..view.camera }, ..*view };
+-    let Some(RenderOutput::Cpu(mut r)) = render_frame(map, &north, full_res_rasters, Backend::Cpu, Labels::Turned(view), record) else {
++    let Some(RenderOutput::Cpu(mut r)) = render_frame(map, &north, full_res_rasters, Backend::Cpu, Labels::Turned(view), record, None) else {
+         return None;
+     };
+     // A recorded north-up frame is placed turned as it is: its vectors turn with it.
+@@ -3152,6 +3152,55 @@ fn render_turned(map: &mut Map, view: &View, full_res_rasters: bool, record: boo
+ /// export, which draws everything as it will stay: rasters at full resolution, and labels in
+ /// their installed font families, waiting for those to be indexed (`families::find`). A frame on
+ /// screen passes `false`, and never waits for the index (`families::find_ready`).
++pub struct FeatureCoverage {
++    pub layer: u32,
++    pub name: String,
++    pub total: Option<usize>,
++    pub eligible: usize,
++    pub drawn: usize,
++    pub reason: Option<&'static str>,
++}
++
++/// Count vector features submitted by the flat CPU renderer, once per source row.
++/// Raster, streamed, masked and aggregate layers cannot supply all three counts.
++pub fn feature_coverage(map: &Map, view: &View) -> Result<Vec<FeatureCoverage>, String> {
++    if map.projection.is_globe() || view.camera.bearing != 0.0 || view.camera.pitch != 0.0 {
++        return Err("要素覆盖计数目前支持北向朝上的二维地图".into());
++    }
++    let mut counts: Vec<_> = map.layers.iter().map(|layer| {
++        let reason = if layer.raster.is_some() || layer.graphics {
++            Some("图层不使用普通矢量要素绘制")
++        } else if layer.source.is_some() {
++            Some("流式图层的全量要素数未核验")
++        } else if layer.mask.is_some() || layer.aggregation.is_some() || layer.extrusion.is_some() {
++            Some("图层使用遮罩、聚合或立体样式，当前无法给出已绘数")
++        } else {
++            None
++        };
++        FeatureCoverage {
++            layer: layer.id,
++            name: layer.name.clone(),
++            total: (layer.source.is_none() && layer.raster.is_none() && !layer.graphics).then(|| layer.dataset.features.len()),
++            eligible: 0,
++            drawn: 0,
++            reason,
++        }
++    }).collect();
++    // External basemaps and unsupported layers do not affect which rows of a plain vector
++    // layer are submitted. Skip them so auditing local features does not open remote sources.
++    let mut copy = map.clone();
++    copy.tiles.clear();
++    for (layer, count) in copy.layers.iter_mut().zip(&counts) {
++        if count.reason.is_some() {
++            layer.visible = false;
++            layer.source = None;
++        }
++    }
++    render_frame(&mut copy, view, true, Backend::Cpu, Labels::Own, false, Some(&mut counts))
++        .ok_or("无法完成要素覆盖渲染")?;
++    Ok(counts)
++}
++
+ fn render_frame(
+     map: &mut Map,
+     view: &View,
+@@ -3159,6 +3208,7 @@ fn render_frame(
+     backend: Backend,
+     mut labels_to: Labels<'_>,
+     record: bool,
++    mut coverage: Option<&mut [FeatureCoverage]>,
+ ) -> Option<RenderOutput> {
+     let (w, h) = view.pixel_size();
+     // Kept as vectors (`record`) on the CPU, for a flat frame without view effects or a
+@@ -3589,10 +3639,14 @@ fn render_frame(
+         // An extruded layer's diagrams, drawn on a sheet of their own until the spool has drawn its
+         // polygons.
+         let mut extruded_charts: Option<Canvas> = None;
++        let mut counts = coverage.as_deref_mut().and_then(|layers| layers.get_mut(li)).filter(|c| c.reason.is_none() && opacity > 0.0);
+         let mut draw_chunk = |layer: &mut rustgis_map::Layer| -> rustgis_data::Result<()> {
+             // The definition query and the display filters that apply at this scale (a feature draws
+             // only if it matches all of them).
+             let mut rows = layer.drawn_rows(scale);
++            if let Some(c) = counts.as_deref_mut() {
++                c.eligible = rows.iter().filter(|keep| **keep).count();
++            }
+             // View clipping: features entirely beyond the distance from the view's centre are left
+             // out; one reaching into it (its box's nearest point within the distance) still draws.
+             if let Some((centre, d)) = clip {
+@@ -3825,6 +3879,11 @@ fn render_frame(
+                         if rows.get(row) != Some(&true) || !(visible(&e) || marked_in()) {
+                             continue;
+                         }
++                        if let Some(c) = counts.as_deref_mut()
++                            && !e.is_empty()
++                        {
++                            c.drawn += 1;
++                        }
+                         // A picture draws in its row's turn, so graphics keep their order. (On the globe
+                         // the geometry and `px` are both longitude/latitude, so the corners land right.)
+                         if layer.graphics && rustgis_map::graphics::kind(ds_ptr, row) == "picture" {
+@@ -4561,7 +4620,7 @@ fn render_frame(
+             // layer) costs more full-screen uploads than a plain CPU rasterization.
+             let images = cmds.iter().filter(|c| matches!(c, gpu_scene::DrawCmd::Image { .. })).count();
+             if images > 4 {
+-                return render_frame(map, view, full_res_rasters, Backend::Cpu, labels_to, record);
++                return render_frame(map, view, full_res_rasters, Backend::Cpu, labels_to, record, None);
+             }
+             Some(RenderOutput::Gpu(gpu_scene::GpuScene {
+                 clear: mesh::premul(water),
+@@ -5047,7 +5106,7 @@ pub fn render_tilt_drape(map: &mut Map, view: &View, margin: f64, max_side: u32)
+         (w, h) = (fw, fh);
+         let v = View { width: w, height: h, pixels_per_point: ppp, camera, sky: false };
+         // The bands share the read above.
+-        if let Some(RenderOutput::Cpu(r)) = render_frame(map, &v, false, Backend::Cpu, Labels::Shared, false) {
++        if let Some(RenderOutput::Cpu(r)) = render_frame(map, &v, false, Backend::Cpu, Labels::Shared, false, None) {
+             out.push(TiltPatch { pixmap: r.pixmap, band: rustgis_map::camera::Band { camera, width: w, height: h, depth: b.depth } });
+         }
+     }
+diff --git a/crates/render/src/text.rs b/crates/render/src/text.rs
+index 755703d..62f8954 100644
+--- a/crates/render/src/text.rs
++++ b/crates/render/src/text.rs
+@@ -1117,7 +1117,7 @@ fn plain_outline(text: &str, cx: f32, cy: f32, px: f32, bold: bool) -> Option<ti
+ }
+ 
+ /// The outline of one line of [`styled_at`]'s, from `left`, as one path.
+-fn styled_outline(text: &str, left: f32, cy: f32, px: f32, face: Face, spacing: f32) -> Option<tiny_skia::Path> {
++pub(crate) fn styled_outline(text: &str, left: f32, cy: f32, px: f32, face: Face, spacing: f32) -> Option<tiny_skia::Path> {
+     let (f, slanted) = face_font(face)?;
+     let sf = f.as_scaled(em(f, px));
+     let base = cy + (sf.ascent() + sf.descent()) / 2.0;

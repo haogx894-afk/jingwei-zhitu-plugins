@@ -1,0 +1,1021 @@
+--- a/crates/engine/src/cmd/layout.rs
++++ b/crates/engine/src/cmd/layout.rs
+@@ -6,8 +6,8 @@
+ use rustgis_geom::{Coord, Extent};
+ use rustgis_map::Rgba;
+ use rustgis_map::layout::{
+-    Arrange, ArrowStyle, CoordFormat, ElementKind, FontFamily, FrameShape, Grid, GridEdges, GridKind, GridStyle, Guides, Layout, LineDir,
+-    LineHead, MAX_COLORBAR_TICKS, MAX_GRID_WIDTH, MAX_GUIDES, MAX_LEGEND_COLUMNS, MAX_SCALE_DIVISIONS, MAX_TICK_MM, MIN_ELEMENT_MM,
++    Arrange, ArrowStyle, CoordFormat, ElementKind, FontFamily, FrameShape, Grid, GridEdges, GridKind, GridStyle, Guides, Layout, LegendBox, LineDir,
++    LineHead, MAX_COLORBAR_TICKS, MAX_GRID_WIDTH, MAX_GUIDES, MAX_LEGEND_COLUMNS, MAX_LEGEND_PADDING, MAX_SCALE_DIVISIONS, MAX_TICK_MM, MIN_ELEMENT_MM,
+     MapSeries, Orientation, PAGES, ScaleBarStyle, ScaleUnits, TextAlign, TickSide, fit_scale, line_angle, line_at_angle, line_length,
+ };
+ use serde_json::{Value, json};
+@@ -36,7 +36,7 @@
+                 r#"{"layout"?: name|index, "element"?: id} → exact page/element properties, mm/pt units, warnings and expected token. Read before layout.edit; IDs belong to this layout. No project change."#),
+         C::new("layout.edit", "Precisely Edit Layout Elements", "Publish › Precision", precision::edit)
+             .inputs(precision::inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
+-                r#"{"layout": name|index, "expected": token from layout.inspect, "edits": [{"element": id, "set"?: properties (layout.inspect editable list), "move"?: {"dx"?: mm, "dy"?: mm}, "place"?: {"anchor": "top-left"|"top-right"|"bottom-left"|"bottom-right"|"center", "x": mm, "y": mm}}], "allowOutsidePage"?: bool (default false; only with explicit user intent)} → atomic, one undo step; actual before/after and QA. Legend titleSize/titleColor/titleBold/titleFont and labelSize/labelColor/labelBold/labelFont; ScaleBar label* edits only its text. Size in exact print pt. Fonts must be available. set.x/y, move and place are mutually exclusive. place.x/y are inward page-edge margins, or signed offsets from page centre. Dimensions mm, type size and widthPt in printing pt; map frame scale changes content, w/h change its paper box. Unsupported, clamped, stale and locked edits fail without changes. Inspect again before the next edit."#),
++                r#"{"layout": name|index, "expected": token from layout.inspect, "edits": [{"element": id, "set"?: properties (layout.inspect editable list), "move"?: {"dx"?: mm, "dy"?: mm}, "place"?: {"anchor": "top-left"|"top-right"|"bottom-left"|"bottom-right"|"center", "x": mm, "y": mm}}], "allowOutsidePage"?: bool (default false; only with explicit user intent)} → atomic, one undo step; actual before/after and QA. Legend fill/outline/widthPt/radius/padding set its own box; titleSize/titleColor/titleBold/titleFont and labelSize/labelColor/labelBold/labelFont; ScaleBar label* edits only its text. Size in exact print pt. Fonts must be available. set.x/y, move and place are mutually exclusive. place.x/y are inward page-edge margins, or signed offsets from page centre. Dimensions mm, type size and widthPt in printing pt; map frame scale changes content, w/h change its paper box. Unsupported, clamped, stale and locked edits fail without changes. Inspect again before the next edit."#),
+         C::new("layout.new", "New Layout", "Home › Project", new_layout).roles(&[]).effects(crate::policy::Effects::NONE).params(
+             r#"{"name"?: string, "page"?: "letter"|"legal"|"tabloid"|"a5"|"a4"|"a3"|"a2"|"a1"|"a0", "orientation"?: "landscape"|"portrait", "width"?: mm, "height"?: mm, "template"?: "map" (frame, title, legend, north arrow, scale bar; the default)|"blank"}"#,
+         ),
+@@ -104,10 +104,10 @@
+             r#"{"layout"?, "shape"?: "rectangle"|"circle"|"ellipse"|"polygon"|"lasso", "points"?: [[u, v], …] (polygon/lasso, 0..1 across the frame), "map"?: name, "x"?, "y"?, "w"?, "h"?: mm}"#,
+         ),
+         C::new("layout.addElement", "Add Element", "Publish › Map Surrounds", add_element).inputs(element_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
+-            r##"{"layout"?, "kind": "northArrow"|"scaleBar"|"legend"|"colorbar"|"text"|"dynamicText"|"picture"|"table"|"chart"|"rectangle" (a neatline framing the page unless any of x, y, w, h is given)|"ellipse"|"circle"|"line"|"arrow"|"extentIndicator"|"grid", "frame"?: element id (default: the first map frame), "of"?: frame id (extentIndicator, which also takes "color" and "width" in points, default red and 2), "text"?, "size"?, "color"?: "#RRGGBB"|"#RRGGBBAA" (text, dynamicText, line, arrow, rectangle, ellipse, circle: its outline; extentIndicator; grid; scaleBar; refused for other kinds), "bold"?: bool (text), "italic"?: bool, "align"?: "left"|"center"|"right", "letterSpacing"?: points, -5 to 50 (text, dynamicText), "font"?: "sans"|"serif"|an installed font family's name, as labels.fonts lists them (text, dynamicText; a family not installed here is drawn in its fallback, and a serif where none is installed in the sans, with a warning; refused for other kinds), "fallback"?: "sans"|"serif" (a named font's, where it isn't installed; default its own class, else sans), "title"?: legend title (default "Legend"), "allClasses"?: bool (legend: every class, not only those the frame draws), "hideOther"?: bool (legend: leave out <all other values>), "exclude"?: [layer names] (legend: layers it leaves out though the map draws them), "columns"?: 1..3 (legend: the columns its rows are laid in; default 1), "orientation"?: "horizontal"|"vertical" (colorbar), "ticks"?: 2..21 (colorbar: labelled values, ends included), "tickSide"?: "below"|"above"|"right"|"left" (colorbar), "reverse"?: bool (colorbar: high values first), "fill"?: "#RRGGBBAA" (rectangle, ellipse, circle, northArrow; scaleBar: the alternating bar's light divisions, default white; refused for other kinds), "width"?: outline width in points (rectangle, ellipse, circle; 0 for none) or line width in points (line, grid), "radius"?: mm, 0 to 50 (rectangle: rounded corners), "dir"?: "horizontal"|"vertical"|"falling"|"rising" (line), "head"?: "none"|"end"|"start"|"both" (line; default "end" for an arrow), "angle"?: degrees anticlockwise from pointing right, centred on the page unless x or y is given (line, arrow; it sets the box and the direction, so w, h and dir are not used with it), "length"?: mm (line, arrow), "image"?: base64, "path"?: picture file, "layer"?: (table, chart; colorbar: a raster layer, default the top visible one), "field"?, "label"?, "rows"?, "step"?: degrees, or a measured grid's units (metres) (0 picks one), "type"?: "graticule" (latitudes and longitudes, default) | "measured" (eastings and northings in a projected system, as ArcGIS Pro's measured grid), "crs"?: a measured grid's coordinate system: EPSG:25832, WKT or a PROJ string ("" or none: the map's when projected, else the UTM zone at the frame's centre), "short"?: bool (a measured grid's labels as their kilometres' last two digits, 43 for 543000), "labels"?: bool, "style"?: "lines"|"ticks"|"linesAndTicks" (grid) or "classic"|"compass"|"triangle"|"star" (northArrow) or "alternating"|"stepped"|"line" (scaleBar), "tickLength"?: mm, "format"?: "decimal"|"dms", "hemisphere"?: bool (N/S/E/W rather than a sign), "edges"?: ["top","bottom","left","right"] (labelled edges), "labelOrientation"?: "horizontal"|"vertical", "off"?: bool (grid; options not given keep the grid's), "outline"?: "#RRGGBB" (northArrow, or a rectangle's, ellipse's or circle's outline instead of color; refused for other kinds), "units"?: "auto"|"kilometers"|"meters"|"miles"|"feet", "divisions"?: 1..10 (scaleBar, whose "color" is its lines, dark divisions and labels, default #222222), "x"?, "y"?, "w"?, "h"?: mm}"##,
++            r##"{"layout"?, "kind": "northArrow"|"scaleBar"|"legend"|"colorbar"|"text"|"dynamicText"|"picture"|"table"|"chart"|"rectangle" (a neatline framing the page unless any of x, y, w, h is given)|"ellipse"|"circle"|"line"|"arrow"|"extentIndicator"|"grid", "frame"?: element id (default: the first map frame), "of"?: frame id (extentIndicator, which also takes "color" and "width" in points, default red and 2), "text"?, "size"?, "color"?: "#RRGGBB"|"#RRGGBBAA" (text, dynamicText, line, arrow, rectangle, ellipse, circle: its outline; extentIndicator; grid; scaleBar; refused for other kinds), "bold"?: bool (text), "italic"?: bool, "align"?: "left"|"center"|"right", "letterSpacing"?: points, -5 to 50 (text, dynamicText), "font"?: "sans"|"serif"|an installed font family's name, as labels.fonts lists them (text, dynamicText; a family not installed here is drawn in its fallback, and a serif where none is installed in the sans, with a warning; refused for other kinds), "fallback"?: "sans"|"serif" (a named font's, where it isn't installed; default its own class, else sans), "title"?: legend title (default "Legend"), "allClasses"?: bool (legend: every class, not only those the frame draws), "hideOther"?: bool (legend: leave out <all other values>), "exclude"?: [layer names] (legend: layers it leaves out though the map draws them), "columns"?: 1..3 (legend: the columns its rows are laid in; default 1), "orientation"?: "horizontal"|"vertical" (colorbar), "ticks"?: 2..21 (colorbar: labelled values, ends included), "tickSide"?: "below"|"above"|"right"|"left" (colorbar), "reverse"?: bool (colorbar: high values first), "fill"?: "#RRGGBBAA" (rectangle, ellipse, circle, northArrow, legend; scaleBar: the alternating bar's light divisions, default white; refused for other kinds), "width"?: outline width in points (rectangle, ellipse, circle; 0 for none) or line width in points (line, grid), "radius"?: mm, 0 to 50 (rectangle or legend: rounded corners), "widthPt"?: printing pt (legend border, 0..37.5), "padding"?: [horizontal, vertical] | [left, top, right, bottom] in mm (legend), "dir"?: "horizontal"|"vertical"|"falling"|"rising" (line), "head"?: "none"|"end"|"start"|"both" (line; default "end" for an arrow), "angle"?: degrees anticlockwise from pointing right, centred on the page unless x or y is given (line, arrow; it sets the box and the direction, so w, h and dir are not used with it), "length"?: mm (line, arrow), "image"?: base64, "path"?: picture file, "layer"?: (table, chart; colorbar: a raster layer, default the top visible one), "field"?, "label"?, "rows"?, "step"?: degrees, or a measured grid's units (metres) (0 picks one), "type"?: "graticule" (latitudes and longitudes, default) | "measured" (eastings and northings in a projected system, as ArcGIS Pro's measured grid), "crs"?: a measured grid's coordinate system: EPSG:25832, WKT or a PROJ string ("" or none: the map's when projected, else the UTM zone at the frame's centre), "short"?: bool (a measured grid's labels as their kilometres' last two digits, 43 for 543000), "labels"?: bool, "style"?: "lines"|"ticks"|"linesAndTicks" (grid) or "classic"|"compass"|"triangle"|"star" (northArrow) or "alternating"|"stepped"|"line" (scaleBar), "tickLength"?: mm, "format"?: "decimal"|"dms", "hemisphere"?: bool (N/S/E/W rather than a sign), "edges"?: ["top","bottom","left","right"] (labelled edges), "labelOrientation"?: "horizontal"|"vertical", "off"?: bool (grid; options not given keep the grid's), "outline"?: "#RRGGBB" (northArrow, legend, or a rectangle's, ellipse's or circle's outline instead of color; refused for other kinds), "units"?: "auto"|"kilometers"|"meters"|"miles"|"feet", "divisions"?: 1..10 (scaleBar, whose "color" is its lines, dark divisions and labels, default #222222), "x"?, "y"?, "w"?, "h"?: mm}"##,
+         ),
+         C::new("layout.update", "Element Properties", "Publish › Element", update).inputs(update_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
+-            r##"{"layout"?, "element": id, "x"?, "y"?, "w"?, "h"?: mm, "name"?, "visible"?, "locked"?: bool (a locked element takes no other change until unlocked; "locked": false unlocks it and may come with changes), "text"?, "size"?, "color"? (text, line, rectangle, ellipse: its outline; scaleBar: its lines, dark divisions and labels; refused for other elements), "bold"?, "italic"?, "align"?, "letterSpacing"?, "font"?: "sans"|"serif"|an installed font family's name, "fallback"?: "sans"|"serif" (text, as in layout.addElement; refused for other elements), "title"?, "allClasses"?: bool (legend), "hideOther"?: bool (legend), "exclude"?: [layer names] (legend; [] lists every layer again), "columns"?: 1..3 (legend), "orientation"?, "ticks"?, "tickSide"?, "reverse"?: (colorbar), "style"?: (northArrow, scaleBar), "fill"?, "outline"? (northArrow, rectangle, ellipse, and a scaleBar's fill; refused for other elements; for a rectangle or ellipse, color sets it when outline is not given; a scaleBar's fill is the alternating bar's light divisions), "radius"?: mm (rectangle: rounded corners), "width"?: points (rectangle, ellipse, line), "dir"?, "head"?, "angle"?, "length"? (line: turned or sized about its centre, then moved by any x or y; dir does not come with angle or length), "units"?, "divisions"? (scaleBar), "map"?, "scale"?, "center"?: [lon, lat], "bearing"?: degrees clockwise from north, "pitch"?: degrees of tilt (0 to 85), "grid"?: {grid options as in layout.addElement} | false (map frame), "extentIndicator"?: {"color"?, "width"?: points} | false (map frame: its extent indicator's style, or removes it), "layer"?: (colorbar: "" for the top visible raster), "field"?, "rows"?}"##,
++            r##"{"layout"?, "element": id, "x"?, "y"?, "w"?, "h"?: mm, "name"?, "visible"?, "locked"?: bool (a locked element takes no other change until unlocked; "locked": false unlocks it and may come with changes), "text"?, "size"?, "color"? (text, line, rectangle, ellipse: its outline; scaleBar: its lines, dark divisions and labels; refused for other elements), "bold"?, "italic"?, "align"?, "letterSpacing"?, "font"?: "sans"|"serif"|an installed font family's name, "fallback"?: "sans"|"serif" (text, as in layout.addElement; refused for other elements), "title"?, "allClasses"?: bool (legend), "hideOther"?: bool (legend), "exclude"?: [layer names] (legend; [] lists every layer again), "columns"?: 1..3 (legend), "orientation"?, "ticks"?, "tickSide"?, "reverse"?: (colorbar), "style"?: (northArrow, scaleBar), "fill"?, "outline"? (northArrow, rectangle, ellipse, legend, and a scaleBar's fill; refused for other elements; for a rectangle or ellipse, color sets it when outline is not given; a scaleBar's fill is the alternating bar's light divisions), "radius"?: mm (rectangle or legend: rounded corners), "widthPt"?: printing pt (legend border, 0..37.5), "padding"?: [horizontal, vertical] | [left, top, right, bottom] in mm (legend), "width"?: points (rectangle, ellipse, line), "dir"?, "head"?, "angle"?, "length"? (line: turned or sized about its centre, then moved by any x or y; dir does not come with angle or length), "units"?, "divisions"? (scaleBar), "map"?, "scale"?, "center"?: [lon, lat], "bearing"?: degrees clockwise from north, "pitch"?: degrees of tilt (0 to 85), "grid"?: {grid options as in layout.addElement} | false (map frame), "extentIndicator"?: {"color"?, "width"?: points} | false (map frame: its extent indicator's style, or removes it), "layer"?: (colorbar: "" for the top visible raster), "field"?, "rows"?}"##,
+         ),
+         C::new("layout.guides", "Guides", "Publish › Page Setup", guides).inputs(object_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
+             r#"{"layout"?, "x"?: [mm] (vertical guides, from the page's left edge), "y"?: [mm] (horizontal guides, from its top edge), "clear"?: bool (remove every guide first)}"#,
+@@ -2011,13 +2011,12 @@
+     };
+     if let Some(r) = legend_rect {
+         let (lw, lh) = (r.2, r.3);
+-        l.add(
+-            "Legend Box",
+-            r,
+-            if card { pub_card(Rgba::rgb(0xFF, 0xFF, 0xFF), Rgba::new(0x2B, 0x26, 0x20, 60), 0.4, card_r) } else { surround_box(paper) },
+-        );
+-        // The colorbar at the bottom of the box, as tall as the box allows; the legend's rows in
+-        // what is left above it. Each says when it doesn't fit, rather than one blaming the other.
++        let legend_box = if card {
++            LegendBox { fill: Rgba::rgb(255, 255, 255), outline: Rgba::new(0x2B, 0x26, 0x20, 60), width: 0.4, radius: card_r, padding: [pad; 4] }
++        } else {
++            LegendBox { fill: paper, outline: clear, width: 0.0, radius: if style.cards() { 2.0 * k } else { 0.0 }, padding: [pad; 4] }
++        };
++        // The colorbar stays under the legend's rows, with its own backing if present.
+         let (ix, iy, iw, ih) = (r.0 + pad, r.1 + pad, lw - 2.0 * pad, lh - 2.0 * pad);
+         let bar_fit = if bar.is_some() { bar_h.min(ih) } else { 0.0 };
+         let rows_h = (ih - bar_fit - if bar.is_some() { bar_part - bar_h } else { 0.0 }).max(0.0);
+@@ -2026,10 +2025,11 @@
+         if bar.is_some() && ((bar_w > iw + LEGEND_FIT_MM && !legend_in_column) || bar_h > ih + LEGEND_FIT_MM) {
+             warnings.push("the legend's box is smaller than the colorbar: it is drawn narrower or shorter".into());
+         }
+-        if ch > 0.0 && rows_h >= 1.0 {
+-            l.add(
++        let show_rows = ch > 0.0 && rows_h >= 1.0;
++        if show_rows {
++            let id = l.add(
+                 "Legend",
+-                (ix, iy, iw, rows_h),
++                (r.0, r.1, lw, rows_h + 2.0 * pad),
+                 ElementKind::Legend {
+                     frame,
+                     title: String::new(),
+@@ -2039,11 +2039,18 @@
+                     columns: legend_cols,
+                 },
+             );
++            l.element_mut(id).expect("just added legend").legend_box = legend_box;
+         }
+         if let Some(layer) = &bar {
++            let bar_y = iy + ih - bar_fit;
++            let backing = if show_rows { (r.0, bar_y, lw, r.1 + lh - bar_y) } else { r };
++            l.add(
++                "Colorbar Box", backing,
++                pub_card(legend_box.fill, legend_box.outline, legend_box.width, legend_box.radius),
++            );
+             l.add(
+                 "Colorbar",
+-                (ix, iy + ih - bar_fit, iw, bar_fit),
++                (ix, bar_y, iw, bar_fit),
+                 ElementKind::Colorbar {
+                     frame,
+                     layer: Some(layer.clone()),
+@@ -2167,6 +2174,8 @@
+     let copy = l.add(name.clone(), (e.x + dx, e.y + dy, e.w, e.h), e.kind);
+     if let Some(c) = l.element_mut(copy) {
+         c.visible = e.visible;
++        c.legend_box = e.legend_box;
++        c.typography = e.typography;
+     }
+     Ok(json!({"element": copy, "name": name}))
+ }
+@@ -2323,7 +2332,8 @@
+         Some(ElementKind::MapFrame { map, center, scale, .. }) => Some((map.clone(), *center, *scale)),
+         _ => None,
+     };
+-    let (room_w, room_h) = (e.w, e.h - if title.is_empty() { 0.0 } else { crate::render::layout::legend_title_mm() });
++    let (_, _, room_w, room_h) = e.legend_box.content_rect((e.x, e.y, e.w, e.h));
++    let room_h = room_h - if title.is_empty() { 0.0 } else { crate::render::layout::legend_title_mm() };
+     let (all_classes, hide_other, exclude, columns) = (*all_classes, *hide_other, exclude.clone(), *columns);
+     let found = shown
+         .and_then(|(name, center, scale)| Some((s.project.maps.iter_mut().find(|m| m.name.eq_ignore_ascii_case(&name))?, center, scale)));
+@@ -2352,6 +2362,54 @@
+         .ok_or_else(|| format!("columns is a whole number from 1 to {MAX_LEGEND_COLUMNS}"))
+ }
+ 
++fn legend_padding(p: &Value, current: [f64; 4]) -> Result<[f64; 4], String> {
++    let Some(padding) = p.get("padding").filter(|v| !v.is_null()) else { return Ok(current) };
++    let invalid = || format!("padding is [horizontal, vertical] or [left, top, right, bottom], each 0..{MAX_LEGEND_PADDING} mm");
++    let values = padding.as_array().ok_or_else(invalid)?;
++    let inset = |value: &Value| value.as_f64().filter(|v| (0.0..=MAX_LEGEND_PADDING).contains(v)).ok_or_else(invalid);
++    match values.as_slice() {
++        [x, y] => {
++            let (x, y) = (inset(x)?, inset(y)?);
++            Ok([x, y, x, y])
++        }
++        [left, top, right, bottom] => Ok([inset(left)?, inset(top)?, inset(right)?, inset(bottom)?]),
++        _ => Err(invalid()),
++    }
++}
++
++fn legend_box_style(p: &Value, is_legend: bool, current: LegendBox, w: f64, h: f64) -> Result<LegendBox, String> {
++    if !is_legend {
++        if gives(p, "padding") || gives(p, "widthPt") {
++            return Err("layout.addElement and layout.update take padding or widthPt for legends only".into());
++        }
++        return Ok(current);
++    }
++    if gives(p, "widthPt") && gives(p, "width") {
++        return Err("give widthPt or width, not both".into());
++    }
++    let width = if let Some(pt) = given_num(p, "widthPt", "a number of printing points")? {
++        pt * 96.0 / 72.0
++    } else {
++        shape_width(p, current.width)?
++    };
++    if !(0.0..=50.0).contains(&width) {
++        return Err("legend widthPt must be 0..37.5 printing points".into());
++    }
++    let radius = given_num(p, "radius", "a number of millimetres")?.unwrap_or(current.radius);
++    if !(0.0..=50.0).contains(&radius) {
++        return Err("legend radius must be 0..50 mm".into());
++    }
++    let style = LegendBox {
++        fill: color(p, "fill", current.fill)?,
++        outline: color(p, "outline", current.outline)?,
++        width, radius, padding: legend_padding(p, current.padding)?,
++    };
++    if !style.padding_fits(w, h) {
++        return Err("legend padding leaves no room for contents; enlarge the legend or reduce its padding".into());
++    }
++    Ok(style)
++}
++
+ fn add_element(s: &mut Session, p: &Value) -> CmdResult {
+     let kind = ps(p, "kind").ok_or("kind is required")?;
+     if kind != "legend" && p.get("exclude").is_some_and(|v| !v.is_null()) {
+@@ -2365,7 +2423,7 @@
+     if !matches!(kind, "text" | "dynamicText") && gives_font(p) {
+         return Err(ONLY_TEXT_FONT.into());
+     }
+-    if kind != "rectangle" && p.get("radius").is_some_and(|v| !v.is_null()) {
++    if !matches!(kind, "rectangle" | "legend") && p.get("radius").is_some_and(|v| !v.is_null()) {
+         return Err(ONLY_RECTANGLE_RADIUS.into());
+     }
+     if !matches!(
+@@ -2375,7 +2433,7 @@
+     {
+         return Err(ONLY_COLOR_ADDED.into());
+     }
+-    let shape = matches!(kind, "northArrow" | "rectangle" | "ellipse" | "circle");
++    let shape = matches!(kind, "northArrow" | "rectangle" | "ellipse" | "circle" | "legend");
+     if gives(p, "fill") && !shape && kind != "scaleBar" {
+         return Err(ONLY_FILL.into());
+     }
+@@ -2583,8 +2641,10 @@
+         }
+         _ => None,
+     };
++    let decoration = legend_box_style(p, kind == "legend", LegendBox::default(), rect.2, rect.3)?;
+     let l = s.project.layouts.get_mut(i).ok_or("no layout")?;
+     let id = l.add(name, rect, k);
++    l.element_mut(id).expect("just added layout element").legend_box = decoration;
+     if p.get("columns").is_some_and(|v| !v.is_null()) {
+         say_legend_fit(s, i, id);
+     }
+@@ -2779,7 +2839,7 @@
+ 
+ /// Rounded corners are a rectangle's: refused elsewhere, as a family is, so a script doesn't take
+ /// them as applied.
+-const ONLY_RECTANGLE_RADIUS: &str = "only a rectangle rounds its corners";
++const ONLY_RECTANGLE_RADIUS: &str = "only a rectangle or legend rounds its corners";
+ 
+ /// Colours are refused for the elements that don't draw them, as a family is, so a script doesn't
+ /// take them as applied: "color" is a text's, a line's, an arrow's, a scale bar's or a shape's
+@@ -2787,8 +2847,8 @@
+ const ONLY_COLOR_ADDED: &str =
+     "only text, lines, arrows, rectangles, ellipses, circles, extent indicators, grids and scale bars take a color";
+ const ONLY_COLOR_UPDATED: &str = "only text, lines, arrows, rectangles, ellipses, circles and scale bars take a color";
+-const ONLY_FILL: &str = "only north arrows, rectangles, ellipses, circles and scale bars take a fill";
+-const ONLY_OUTLINE: &str = "only north arrows, rectangles, ellipses and circles take an outline";
++const ONLY_FILL: &str = "only north arrows, rectangles, ellipses, circles, legends and scale bars take a fill";
++const ONLY_OUTLINE: &str = "only north arrows, rectangles, ellipses, circles and legends take an outline";
+ 
+ /// Whether `p` gives `k`: `null` is not given.
+ fn gives(p: &Value, k: &str) -> bool {
+@@ -3179,7 +3239,7 @@
+     {
+         return Err(ONLY_COLOR_UPDATED.into());
+     }
+-    let shape = matches!(kind_now, Some(ElementKind::NorthArrow { .. } | ElementKind::Rectangle { .. } | ElementKind::Ellipse { .. }));
++    let shape = matches!(kind_now, Some(ElementKind::NorthArrow { .. } | ElementKind::Rectangle { .. } | ElementKind::Ellipse { .. } | ElementKind::Legend { .. }));
+     if gives(p, "fill") && !shape && !matches!(kind_now, Some(ElementKind::ScaleBar { .. })) {
+         return Err(ONLY_FILL.into());
+     }
+@@ -3213,7 +3273,7 @@
+         _ => None,
+     };
+     if p.get("radius").is_some_and(|v| !v.is_null())
+-        && !matches!(s.project.layouts.get(li).and_then(|l| l.element(id)).map(|e| &e.kind), Some(ElementKind::Rectangle { .. }))
++        && !matches!(kind_now, Some(ElementKind::Rectangle { .. } | ElementKind::Legend { .. }))
+     {
+         return Err(ONLY_RECTANGLE_RADIUS.into());
+     }
+@@ -3226,7 +3286,13 @@
+             _ => None,
+         }
+     };
+-    let new_typography = surround_typography(s.project.layouts[li].element(id).ok_or("no element")?, p)?;
++    let current = s.project.layouts[li].element(id).ok_or("no element")?;
++    let new_typography = surround_typography(current, p)?;
++    let new_legend_box = legend_box_style(
++        p, matches!(current.kind, ElementKind::Legend { .. }), current.legend_box,
++        f(p, "w").map(|w| w.clamp(MIN_ELEMENT_MM, 5000.0)).unwrap_or(current.w),
++        f(p, "h").map(|h| h.clamp(MIN_ELEMENT_MM, 5000.0)).unwrap_or(current.h),
++    )?;
+     let new_columns = legend_columns_param(p)?;
+     if new_columns.is_some()
+         && !matches!(s.project.layouts.get(li).and_then(|l| l.element(id)).map(|e| &e.kind), Some(ElementKind::Legend { .. }))
+@@ -3236,6 +3302,7 @@
+     let l = active(s, p)?;
+     let e = l.element_mut(id).ok_or_else(|| format!("no element {id}"))?;
+     e.typography = new_typography;
++    e.legend_box = new_legend_box;
+     let num = |k: &str, lo: f64, hi: f64| f(p, k).map(|v| v.clamp(lo, hi));
+     if let Some(v) = num("x", -5000.0, 5000.0) {
+         e.x = v;
+@@ -3383,8 +3450,9 @@
+         || ps(p, "title").is_some()
+         || b(p, "allClasses").is_some()
+         || b(p, "hideOther").is_some()
++        || gives(p, "padding")
+         || p.get("exclude").is_some_and(|v| !v.is_null());
+-    if new_columns.is_some() || (in_columns && refitted) {
++    if new_columns.is_some() || gives(p, "padding") || (in_columns && refitted) {
+         say_legend_fit(s, li, id);
+     }
+     let element = s.project.layouts[li].elements.iter().find(|e| e.id == id).ok_or("no such element")?;
+@@ -3812,6 +3880,10 @@
+             s.notify(notice, false);
+         }
+     }
++    let merged = l.migrate_legend_boxes();
++    if merged > 0 {
++        s.notify(format!("Merged {merged} legacy legend background(s) into their legend(s)"), false);
++    }
+     l.name = unique_name(s, &l.name);
+     // Frames showing maps this project lacks show the active map instead.
+     let fallback = s.map().name.clone();
+--- a/crates/engine/src/cmd/layout_precision.rs
++++ b/crates/engine/src/cmd/layout_precision.rs
+@@ -19,6 +19,11 @@
+             "hideOther",
+             "exclude",
+             "columns",
++            "fill",
++            "outline",
++            "widthPt",
++            "radius",
++            "padding",
+             "titleSize",
+             "titleColor",
+             "titleBold",
+@@ -51,6 +56,10 @@
+     if let ElementKind::Rectangle { width, .. } | ElementKind::Ellipse { width, .. } | ElementKind::Line { width, .. } = &e.kind {
+         value["printing"] = json!({"widthPt":width * 72.0 / 96.0});
+     }
++    if matches!(e.kind, ElementKind::Legend { .. }) {
++        value["legend_box"] = json!(e.legend_box);
++        value["printing"] = json!({"widthPt":e.legend_box.width * 72.0 / 96.0});
++    }
+     value
+ }
+ 
+@@ -61,6 +70,10 @@
+ pub(super) fn warnings(l: &Layout, maps: &[rustgis_map::Map]) -> Vec<Value> {
+     let mut out = Vec::new();
+     for e in &l.elements {
++        if e.name == "Legend Box" && matches!(e.kind, ElementKind::Rectangle { .. }) {
++            out.push(json!({"code":"legacy_legend_box","element":e.id,
++                "message":"This legacy Legend Box remains a separate rectangle because it could not be paired safely."}));
++        }
+         if e.visible && outside(e, l) {
+             out.push(json!({"code":"outside_page","element":e.id}));
+         }
+@@ -104,7 +117,7 @@
+         .map(|e| json!({"element":e.id,"type":e.kind.code(),"properties":readable(e),"editable":keys(e),"outsidePage":outside(e,l)}))
+         .collect();
+     Ok(json!({"layout":li,"persistentId":l.persistent_id,"name":l.name,"page":{"width":l.width,"height":l.height},
+-        "expected":token(s,li)?,"units":{"position":"mm","dimensions":"mm","size":"pt","widthPt":"pt","kind.width":"legacy logical pixels at 96 dpi; use printing.widthPt","scale":"denominator","center":"longitude/latitude degrees"},
++        "expected":token(s,li)?,"units":{"position":"mm","dimensions":"mm","size":"pt","widthPt":"pt","padding":"mm (left, top, right, bottom)","kind.width":"legacy logical pixels at 96 dpi; use printing.widthPt","scale":"denominator","center":"longitude/latitude degrees"},
+         "elements":elements,"warnings":warnings(l,&s.project.maps),
+         "qaScope":"Stored element boxes and glyph availability only; explicit legend text fitting conservatively counts all source classes; conservative scale-label space; not label collision, geographic accuracy or full publication QA."}))
+ }
+@@ -151,6 +164,9 @@
+             }
+             "radius" => {
+                 number(v, key, 0.0, 50.0)?;
++            }
++            "padding" => {
++                legend_padding(p, e.legend_box.padding)?;
+             }
+             "columns" | "ticks" | "divisions" => {
+                 let (lo, hi) = match key.as_str() {
+@@ -303,6 +319,8 @@
+                     serialized.get(key)
+                 } else if key == "titleSize" || key == "labelSize" {
+                     serialized["typography"][if key == "titleSize" { "title" } else { "labels" }].get("size")
++                } else if matches!(after.kind, ElementKind::Legend { .. }) && matches!(key, "width" | "radius") {
++                    serialized["legend_box"].get(key)
+                 } else {
+                     let field = if key == "letterSpacing" { "letter_spacing" } else { key };
+                     serialized["kind"].as_object().and_then(|o| o.values().next()).and_then(|v| v.get(field))
+@@ -313,6 +331,9 @@
+                     return Err(format!("{key} was not applied exactly ({wanted} requested, {stored} stored); no changes kept"));
+                 }
+             }
++        }
++        if params.get("padding").is_some() && after.legend_box.padding != legend_padding(&params, original.legend_box.padding)? {
++            return Err("padding was not applied exactly; no changes kept".into());
+         }
+         if after.visible && outside(after, &before) && !allow_outside {
+             return Err(format!("element {id} would be outside the page; move/resize it inside or explicitly allowOutsidePage"));
+--- a/crates/engine/src/project.rs
++++ b/crates/engine/src/project.rs
+@@ -893,14 +893,21 @@
+         let layouts_dropped = self.layouts.len().saturating_sub(MAX_LAYOUTS);
+         self.layouts.truncate(MAX_LAYOUTS);
+         let mut repairs = Vec::new();
++        let mut legend_boxes = 0;
+         for l in &mut self.layouts {
+             let r = l.clamp();
++            if opened {
++                legend_boxes += l.migrate_legend_boxes();
++            }
+             if !r.is_empty() {
+                 repairs.push((l.name.clone(), r));
+             }
+         }
+         let when = if opened { "while opening the project" } else { "while checking the project" };
+-        let notices = layout_notices(&self.name, when, layouts_dropped, &repairs);
++        let mut notices = layout_notices(&self.name, when, layouts_dropped, &repairs);
++        if legend_boxes > 0 {
++            notices.push(format!("Merged {legend_boxes} layout legend background(s) into their legend(s) {when}"));
++        }
+         // Files skip the commands' limits, and notebooks and presentations are found (and
+         // notebooks trusted) by name, so names are made unique.
+         for r in &mut self.reports {
+--- a/crates/engine/src/tests.rs
++++ b/crates/engine/src/tests.rs
+@@ -6105,12 +6105,10 @@
+         ("table", "color", "only text, lines"),
+         ("colorbar", "color", "only text, lines"),
+         ("northArrow", "color", "only text, lines"),
+-        ("legend", "fill", "take a fill"),
+         ("table", "fill", "take a fill"),
+         ("text", "fill", "take a fill"),
+         ("line", "fill", "take a fill"),
+         ("grid", "fill", "take a fill"),
+-        ("legend", "outline", "take an outline"),
+         ("scaleBar", "outline", "take an outline"),
+         ("text", "outline", "take an outline"),
+         ("line", "outline", "take an outline"),
+@@ -6172,9 +6170,7 @@
+         (legend, "color", "take a color"),
+         (u64::from(frame), "color", "take a color"),
+         (table, "color", "take a color"),
+-        (legend, "fill", "take a fill"),
+         (table, "fill", "take a fill"),
+-        (legend, "outline", "take an outline"),
+         (u64::from(frame), "outline", "take an outline"),
+     ] {
+         let before = layouts(&s);
+@@ -6339,7 +6335,7 @@
+         // The legend stops short of the scale bar's box, whichever corners they take, however
+         // narrow the frame.
+         let named = |n: &str| l.elements.iter().find(|e| e.name == n).unwrap();
+-        let (a, b) = (named("Legend Box"), named("Scale Box"));
++        let (a, b) = (named("Legend"), named("Scale Box"));
+         let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+         assert!(apart, "{profile}: the legend reaches the scale bar");
+         // A round scale, two significant figures, at which the extent still fits.
+@@ -6572,12 +6568,12 @@
+     let named = |n: &str| l.elements.iter().find(|e| e.name == n).unwrap_or_else(|| panic!("no {n}: {r}"));
+     let (panel, frame) = (named("Panel Box"), named("Map Frame"));
+     assert!(frame.x + frame.w <= panel.x, "the map left of the panel: {r}");
+-    for n in ["Title", "Subtitle", "Locator", "Legend Box", "Sources Heading", "Sources", "Reference"] {
++    for n in ["Title", "Subtitle", "Locator", "Legend", "Sources Heading", "Sources", "Reference"] {
+         assert!(inside(named(n), panel), "{n} in the panel: {r}");
+     }
+     assert!(l.elements.iter().all(|e| e.name != "Sources Box"));
+     // The legend under the locator, apart from it.
+-    assert!(named("Legend Box").y >= named("Locator").y + named("Locator").h, "{r}");
++    assert!(named("Legend").y >= named("Locator").y + named("Locator").h, "{r}");
+     let full = frame.h;
+     // A less tall area (Piauí) on that narrow column: the frame cut to its shape (a seventh more of its
+     // surroundings), the sources and reference boxed under the map, and all of it in the middle of
+@@ -6587,7 +6583,7 @@
+     let named = |n: &str| l.elements.iter().find(|e| e.name == n).unwrap_or_else(|| panic!("no {n}: {r}"));
+     let (panel, frame, sources) = (named("Panel Box"), named("Map Frame"), named("Sources Box"));
+     assert!(frame.h < 0.9 * full && (panel.h - frame.h).abs() < 1e-6, "{} of {full}: {r}", frame.h);
+-    assert!(sources.y >= frame.y + frame.h && inside(named("Legend Box"), panel), "{r}");
++    assert!(sources.y >= frame.y + frame.h && inside(named("Legend"), panel), "{r}");
+     let (top, bottom) = (frame.y, l.height - named("Author").y - named("Author").h);
+     assert!((top - bottom).abs() < 1.0, "the content in the middle: {top} above, {bottom} below");
+     let neat = named("Frame");
+@@ -6600,7 +6596,7 @@
+         assert!(frame.w > frame.h, "{style}: a wide map on a landscape sheet: {r}");
+         if style != "banner" {
+             assert!(
+-                l.elements.iter().filter(|e| e.name == "Locator" || e.name == "Legend Box").all(|e| e.x >= frame.x + frame.w),
++                l.elements.iter().filter(|e| e.name == "Locator" || e.name == "Legend").all(|e| e.x >= frame.x + frame.w),
+                 "{style}: {r}"
+             );
+             // The locator no larger than on a portrait sheet, though the column is wider.
+@@ -6611,7 +6607,7 @@
+     // No locator: the legend takes its place at the top of the panel's free room.
+     let r = make(&mut s, "panel", json!({"locator": "none"}));
+     let l = s.project.layouts.last().unwrap();
+-    assert!(l.elements.iter().all(|e| e.name != "Locator") && l.elements.iter().any(|e| e.name == "Legend Box"), "{r}");
++    assert!(l.elements.iter().all(|e| e.name != "Locator") && l.elements.iter().any(|e| e.name == "Legend"), "{r}");
+     // Editorial: the title in serif in the accent colour, a column at the right with its heading,
+     // the note, the locator and the legend.
+     let r = make(&mut s, "editorial", json!({}));
+@@ -6623,7 +6619,7 @@
+     let said = r["warnings"].to_string().contains("the editorial title and subtitle: no serif font");
+     assert_eq!(said, !crate::render::fonts::serif_available(), "{r}");
+     let frame = named("Map Frame");
+-    for n in ["Column Heading", "Note", "Locator", "Legend Box"] {
++    for n in ["Column Heading", "Note", "Locator", "Legend"] {
+         assert!(named(n).x >= frame.x + frame.w, "{n} right of the map: {r}");
+     }
+     // Modular: the map in a card drawn under it, the locator and the legend each in a card at the
+@@ -6638,12 +6634,12 @@
+     let named = |n: &str| &l.elements[at(n)];
+     assert!(at("Map Card") < at("Map Frame") && inside(named("Map Frame"), named("Map Card")), "{r}");
+     let frame = named("Map Frame");
+-    for n in ["Locator Card", "Locator", "Legend Box"] {
++    for n in ["Locator Card", "Locator", "Legend"] {
+         assert!(named(n).x >= frame.x + frame.w, "{n} right of the map: {r}");
+     }
+-    assert!(inside(named("Locator"), named("Locator Card")) && named("Legend Box").y >= named("Locator Card").y + named("Locator Card").h);
+-    assert!((named("Legend Box").w - named("Locator Card").w).abs() < 1e-6, "the two cards as wide: {r}");
+-    assert!(radius(named("Map Card")) > 0.0 && radius(named("Legend Box")) > 0.0 && radius(named("Sources Box")) > 0.0);
++    assert!(inside(named("Locator"), named("Locator Card")) && named("Legend").y >= named("Locator Card").y + named("Locator Card").h);
++    assert!((named("Legend").w - named("Locator Card").w).abs() < 1e-6, "the two cards as wide: {r}");
++    assert!(radius(named("Map Card")) > 0.0 && named("Legend").legend_box.radius > 0.0 && radius(named("Sources Box")) > 0.0);
+     assert!(l.elements.iter().all(|e| e.name != "Frame"));
+     // Poster: the page in the accent colour under everything, the title in white, the map in a
+     // light card, the footer in rounded blocks.
+@@ -6671,13 +6667,13 @@
+     assert!(!serde_json::to_string(&rect(&s)).unwrap().contains("radius"), "square corners aren't saved");
+     assert!(s.run("layout.update", &json!({"element": id, "radius": -1})).is_err());
+     assert!(s.run("layout.addElement", &json!({"kind": "rectangle", "radius": "x"})).is_err());
+-    // Anything but a rectangle refuses rounded corners, rather than taking them as applied.
++    // Other shapes still refuse rounded corners, rather than accepting a no-op.
+     let n = s.project.layouts.last().unwrap().elements.len();
+     let e = s.run("layout.addElement", &json!({"kind": "ellipse", "radius": 4})).unwrap_err();
+-    assert!(e.contains("only a rectangle rounds its corners") && s.project.layouts.last().unwrap().elements.len() == n, "{e}");
++    assert!(e.contains("only a rectangle or legend rounds its corners") && s.project.layouts.last().unwrap().elements.len() == n, "{e}");
+     let oval = s.run("layout.addElement", &json!({"kind": "circle"})).unwrap()["element"].clone();
+     let e = s.run("layout.update", &json!({"element": oval, "radius": 4, "fill": "#FF0000"})).unwrap_err();
+-    assert!(e.contains("only a rectangle rounds its corners"), "{e}");
++    assert!(e.contains("only a rectangle or legend rounds its corners"), "{e}");
+     let fill = |s: &Session| {
+         s.project.layouts.last().unwrap().elements.iter().find(|e| json!(e.id) == oval).and_then(|e| match e.kind {
+             ElementKind::Ellipse { fill, .. } => Some(fill),
+@@ -6753,7 +6749,7 @@
+             && locator.x + locator.w < frame.x + frame.w
+             && locator.y + locator.h < frame.y + frame.h
+     );
+-    let legend = named("Legend Box");
++    let legend = named("Legend");
+     let apart = legend.x + legend.w <= locator.x
+         || locator.x + locator.w <= legend.x
+         || legend.y + legend.h <= locator.y
+@@ -6778,7 +6774,7 @@
+         let r = s.run("layout.publication", &p).unwrap();
+         let l = s.project.layouts.last().unwrap();
+         assert!(r["locator"].is_null() && l.elements.iter().all(|e| e.name != "Locator"), "{p}");
+-        assert!(l.elements.iter().any(|e| e.name == "Legend Box"), "{p}: {r}");
++        assert!(l.elements.iter().any(|e| e.name == "Legend"), "{p}: {r}");
+     }
+     let e = s.run("layout.publication", &json!({"extent": piaui, "locator": "moon"})).unwrap_err();
+     assert!(e.contains("locator is"), "{e}");
+@@ -6877,7 +6873,7 @@
+         let l = s.project.layouts.last().unwrap();
+         let named = |name: &str| l.elements.iter().find(|e| e.name == name);
+         let locator = named("Locator").unwrap();
+-        match named("Legend Box") {
++        match named("Legend") {
+             Some(b) => {
+                 let apart = b.x >= locator.x + locator.w - 1e-6
+                     || locator.x >= b.x + b.w - 1e-6
+@@ -6937,7 +6933,7 @@
+             (true, true) => "bottom right",
+         }
+     };
+-    let corners = |s: &Session| ["Locator", "North Arrow", "Legend Box", "Scale Box"].map(|n| corner_of(s, n));
++    let corners = |s: &Session| ["Locator", "North Arrow", "Legend", "Scale Box"].map(|n| corner_of(s, n));
+     let extent = json!([0, 0, 10, 10]);
+     let mut s = Session::new(Project::default());
+     s.run("layer.addData", &json!({"path": square("middle", (4.0, 4.0, 6.0, 6.0))})).unwrap();
+@@ -7022,7 +7018,7 @@
+         }
+         let best = s.run("layout.publication", &json!({"profile": "a4-landscape", "extent": piaui, "sources": sources})).unwrap();
+         let l = s.project.layouts.last().unwrap();
+-        assert!(l.elements.iter().any(|e| e.name == "Legend Box"), "{n} lines: {best}");
++        assert!(l.elements.iter().any(|e| e.name == "Legend"), "{n} lines: {best}");
+         assert!(!best["warnings"].to_string().contains(dropped), "{n} lines: {best}");
+         checked = true;
+         break;
+@@ -7075,7 +7071,7 @@
+         s.run("layout.publication", &json!({"extent": [0, 0, 10, 10], "author": "", "arrangement": "classic", "locator": "none"})).unwrap();
+     let l = s.project.layouts.last().unwrap();
+     let rect = |name: &str| l.elements.iter().find(|e| e.name == name).map(|e| (e.x, e.y, e.w, e.h)).unwrap();
+-    let (frame, legend, arrow) = (rect("Map Frame"), rect("Legend Box"), rect("North Arrow"));
++    let (frame, legend, arrow) = (rect("Map Frame"), rect("Legend"), rect("North Arrow"));
+     let moved = r["moved"].as_array().unwrap();
+     assert!(moved.contains(&json!("legend")), "{r}");
+     assert!(!r["warnings"].to_string().contains("overlap"), "{r}");
+@@ -7151,7 +7147,7 @@
+     let mut s = Session::new(Project::default());
+     s.run("layer.addData", &json!({"path": square("middle", (4.0, 4.0, 6.0, 6.0))})).unwrap();
+     let r = s.run("layout.publication", &json!({"extent": extent, "author": ""})).unwrap();
+-    let corners: Vec<_> = ["Locator", "North Arrow", "Legend Box", "Scale Box"].iter().map(|n| corner_of(&s, n)).collect();
++    let corners: Vec<_> = ["Locator", "North Arrow", "Legend", "Scale Box"].iter().map(|n| corner_of(&s, n)).collect();
+     assert_eq!(corners, ["top left", "top right", "bottom left", "bottom right"], "{r}");
+     assert!(r["warnings"].as_array().unwrap().is_empty() && r["moved"] == json!([]), "{r}");
+     // A polygon filling the bottom left: the legend keeps out of it.
+@@ -7164,7 +7160,7 @@
+     s.map_mut().tiles.push(rustgis_map::TileLayer::new("Streets", rustgis_map::TileKind::Raster, "http://127.0.0.1:9/{z}/{x}/{y}.png"));
+     let r = s.run("layout.publication", &json!({"extent": extent, "author": ""})).unwrap();
+     assert!(s.map().basemap == rustgis_map::Basemap::Ocean && s.map().label_lock.is_none() && s.map().tiles.len() == 1);
+-    assert_ne!(corner_of(&s, "Legend Box"), "bottom left", "{r}");
++    assert_ne!(corner_of(&s, "Legend"), "bottom left", "{r}");
+     s.map_mut().tiles.clear();
+     // Four surrounds, three free corners: the legend of one row is smaller to move than the scale
+     // bar or the locator other arrangements put there, so classic wins; its legend leaves the
+@@ -7177,7 +7173,7 @@
+     pale.run("layer.color", &json!({"layer": "pale", "color": "#FAFAF5"})).unwrap();
+     pale.run("layer.outline", &json!({"layer": "pale", "color": "#00000000", "width": 0})).unwrap();
+     let rp = pale.run("layout.publication", &json!({"extent": extent, "author": ""})).unwrap();
+-    assert_ne!(corner_of(&pale, "Legend Box"), "bottom left", "{rp}");
++    assert_ne!(corner_of(&pale, "Legend"), "bottom left", "{rp}");
+     s.run("layout.export", &json!({"path": dir.join("corner.png").display().to_string(), "dpi": 72})).unwrap();
+     // Data everywhere (a context layer filling the frame): nowhere better, so nothing said and each
+     // in its own corner.
+@@ -7185,7 +7181,7 @@
+     s.run("layer.addData", &json!({"path": square("all", (-30.0, -30.0, 40.0, 40.0))})).unwrap();
+     let r = s.run("layout.publication", &json!({"extent": extent, "author": "", "decimal": ","})).unwrap();
+     assert!(!r["warnings"].to_string().contains("on what the map shows") && r["moved"] == json!([]), "{r}");
+-    assert_eq!(corner_of(&s, "Legend Box"), "bottom left");
++    assert_eq!(corner_of(&s, "Legend"), "bottom left");
+     // A decimal comma, set by the command and by layout.page; anything else refused.
+     assert!(s.project.layouts.last().unwrap().decimal_comma);
+     let r = s.run("layout.page", &json!({"decimal": "."})).unwrap();
+@@ -7358,7 +7354,7 @@
+     let r = s.run("layout.publication", &p).unwrap();
+     assert_eq!(r["legendColumns"], 1, "{r}");
+     let l = s.project.layouts.last().unwrap();
+-    let legend = l.elements.iter().find(|e| e.name == "Legend Box").unwrap();
++    let legend = l.elements.iter().find(|e| e.name == "Legend").unwrap();
+     let frame = l.element(l.first_frame().unwrap()).unwrap();
+     assert!(legend.w > 0.45 * frame.w, "the whole of its width: {r}");
+     assert!(!r["warnings"].to_string().contains("more than fits"), "{r}");
+@@ -7372,7 +7368,7 @@
+     let r = s.run("layout.publication", &p).unwrap();
+     assert_eq!(r["legendColumns"], 1, "{r}");
+     let l = s.project.layouts.last().unwrap();
+-    let legend = l.elements.iter().find(|e| e.name == "Legend Box").unwrap();
++    let legend = l.elements.iter().find(|e| e.name == "Legend").unwrap();
+     let frame = l.element(l.first_frame().unwrap()).unwrap();
+     assert!(legend.h > 0.6 * frame.h, "the whole of its height: {r}");
+     assert!(!r["warnings"].to_string().contains("more than fits"), "{r}");
+@@ -7545,8 +7541,46 @@
+     let _ = std::fs::remove_dir_all(&dir);
+ }
+ 
++#[test]
++fn a_legend_border_is_part_of_the_legend_in_the_public_commands() {
++    use rustgis_map::{Rgba, layout::ElementKind};
++    let mut s = world();
++    s.run("layout.publication", &json!({"profile": "a4-landscape", "locator": "none"})).unwrap();
++    let li = s.active_layout.unwrap();
++    let layout = &s.project.layouts[li];
++    assert!(layout.elements.iter().all(|e| e.name != "Legend Box"));
++    let legend = layout.elements.iter().find(|e| matches!(e.kind, ElementKind::Legend { .. })).unwrap();
++    assert_eq!(legend.legend_box.padding, [2.0; 4]);
++    let id = legend.id;
++    let actual = s.run("layout.update", &json!({
++        "element": id, "fill": "#F7EFDDAA", "outline": "#192837", "widthPt": 0.6, "radius": 2, "padding": [2, 3],
++    })).unwrap();
++    assert_eq!(actual["applied"]["legend_box"]["fill"], json!([247, 239, 221, 170]));
++    let inspected = s.run("layout.inspect", &json!({"element": id})).unwrap();
++    assert!(inspected["elements"][0]["editable"].as_array().unwrap().contains(&json!("padding")));
++    let result = s.run("layout.edit", &json!({
++        "layout": li, "expected": inspected["expected"], "edits": [{
++            "element": id, "set": {"widthPt": 0.9, "radius": 3.0, "padding": [1, 2, 3, 4], "w": 44, "h": 35}, "move": {"dx": 0.5},
++        }],
++    })).unwrap();
++    assert!(result["changed"] == true);
++    let edited = s.project.layouts[li].element(id).unwrap().clone();
++    assert_eq!(edited.legend_box.outline, Rgba::rgb(0x19, 0x28, 0x37));
++    assert_eq!(edited.legend_box.padding, [1.0, 2.0, 3.0, 4.0]);
++    assert_eq!(edited.w, 44.0);
++    assert!(s.run("layout.update", &json!({"element": id, "padding": [24, 40]})).is_err());
++    assert_eq!(s.project.layouts[li].element(id), Some(&edited));
++
++    let duplicate = s.run("layout.duplicateElement", &json!({"element": id})).unwrap()["element"].as_u64().unwrap() as u32;
++    assert_eq!(s.project.layouts[li].element(duplicate).unwrap().legend_box, edited.legend_box);
++    let added = s.run("layout.addElement", &json!({
++        "kind": "legend", "w": 32, "h": 20, "fill": "#FAFAFA", "outline": "#222222", "widthPt": 1.25, "padding": [1, 2],
++    })).unwrap()["element"].as_u64().unwrap() as u32;
++    assert_eq!(s.project.layouts[li].element(added).unwrap().legend_box.padding, [1.0, 2.0, 1.0, 2.0]);
++}
++
+ /// A publication layout keys a raster theme with a colorbar: the topmost visible raster drawn on a
+-/// ramp gets one at the bottom of the legend's box; a map of vectors only gets none.
++/// ramp gets a colorbar and its own box; a map of vectors only gets none.
+ #[test]
+ fn a_publication_layouts_raster_gets_a_colorbar() {
+     use rustgis_map::layout::ElementKind;
+@@ -7559,12 +7593,12 @@
+     let r = s.run("layout.publication", &json!({"extent": [10, 45, 11, 46], "author": "", "locator": "none"})).unwrap();
+     let l = s.project.layouts.last().unwrap();
+     let named = |n: &str| l.elements.iter().find(|e| e.name == n);
+-    let (bar, then) = (named("Colorbar").unwrap_or_else(|| panic!("no colorbar: {r}")), named("Legend Box").unwrap());
++    let (bar, then) = (named("Colorbar").unwrap_or_else(|| panic!("no colorbar: {r}")), named("Colorbar Box").unwrap());
+     let ElementKind::Colorbar { layer, title, .. } = &bar.kind else { panic!() };
+     assert_eq!((layer.as_deref(), title.as_str()), (Some("ramp"), "ramp"));
+     assert!(
+         bar.x >= then.x && bar.x + bar.w <= then.x + then.w + 1e-9 && bar.y + bar.h <= then.y + then.h + 1e-9,
+-        "inside the legend's box"
++        "inside the colorbar's box"
+     );
+     s.run("layout.export", &json!({"path": dir.join("colorbar.png").display().to_string(), "dpi": 72})).unwrap();
+     // Smaller boxes (figures, a locator taking room): the colorbar stays wholly inside its box, never
+@@ -7573,7 +7607,7 @@
+         let r = s.run("layout.publication", &json!({"extent": [10, 45, 11, 46], "profile": profile, "locator": "globe"})).unwrap();
+         let l = s.project.layouts.last().unwrap();
+         let named = |n: &str| l.elements.iter().find(|e| e.name == n);
+-        let (Some(bar), Some(then)) = (named("Colorbar"), named("Legend Box")) else { continue };
++        let (Some(bar), Some(then)) = (named("Colorbar"), named("Colorbar Box")) else { continue };
+         let inside = bar.x >= then.x - 1e-9
+             && bar.y >= then.y - 1e-9
+             && bar.x + bar.w <= then.x + then.w + 1e-9
+--- a/crates/map/src/layout.rs
++++ b/crates/map/src/layout.rs
+@@ -1131,6 +1131,61 @@
+     }
+ }
+ 
++/// The largest inset on one side of a legend, in millimetres.
++pub const MAX_LEGEND_PADDING: f64 = 50.0;
++
++/// The legend's own frame. Its element rectangle is the outside of the frame.
++#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct LegendBox {
++    pub fill: Rgba,
++    pub outline: Rgba,
++    /// Legacy 96 DPI logical pixels, as for Rectangle. The print API takes points.
++    pub width: f64,
++    /// Corner radius in millimetres.
++    pub radius: f64,
++    /// Left, top, right, bottom in millimetres.
++    pub padding: [f64; 4],
++}
++
++impl Default for LegendBox {
++    fn default() -> Self {
++        Self { fill: Rgba::TRANSPARENT, outline: Rgba::TRANSPARENT, width: 0.8, radius: 0.0, padding: [0.0; 4] }
++    }
++}
++
++impl LegendBox {
++    fn is_default(&self) -> bool {
++        *self == Self::default()
++    }
++
++    /// The renderer and the fitting checks use the same interior.
++    pub fn content_rect(&self, (x, y, w, h): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
++        let [left, top, right, bottom] = self.padding;
++        (x + left, y + top, w - left - right, h - top - bottom)
++    }
++
++    pub fn padding_fits(&self, w: f64, h: f64) -> bool {
++        let (_, _, w, h) = self.content_rect((0.0, 0.0, w, h));
++        w >= MIN_ELEMENT_MM - 1e-9 && h >= MIN_ELEMENT_MM - 1e-9
++    }
++
++    /// Sanitize an externally supplied style. Preserve the two sides' proportions if it is too tight.
++    fn clamp(&mut self, w: f64, h: f64) {
++        self.width = finite_or(self.width, Self::default().width).clamp(0.0, 50.0);
++        self.radius = finite_or(self.radius, 0.0).clamp(0.0, 50.0);
++        self.padding = self.padding.map(|p| finite_or(p, 0.0).clamp(0.0, MAX_LEGEND_PADDING));
++        for (first, last, size) in [(0, 2, w), (1, 3, h)] {
++            let room = (size - MIN_ELEMENT_MM).max(0.0);
++            let total = self.padding[first] + self.padding[last];
++            if total > room + 1e-9 {
++                self.padding[first] *= room / total;
++                self.padding[last] *= room / total;
++            }
++        }
++    }
++}
++
+ /// An element on the page.
+ #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+ pub struct Element {
+@@ -1149,6 +1204,8 @@
+     pub kind: ElementKind,
+     #[serde(default, skip_serializing_if = "SurroundTypography::is_empty")]
+     pub typography: SurroundTypography,
++    #[serde(default, skip_serializing_if = "LegendBox::is_default")]
++    pub legend_box: LegendBox,
+ }
+ 
+ impl Element {
+@@ -1272,6 +1329,7 @@
+             locked: false,
+             kind,
+             typography: SurroundTypography::default(),
++            legend_box: LegendBox::default(),
+         });
+         id
+     }
+@@ -1345,6 +1403,56 @@
+             self.series = None;
+         }
+         self.elements.len() != before
++    }
++
++    /// Folds in a generated background only when it immediately precedes its one visible
++    /// legend, both are unlocked, and no other visible surround shares the rectangle.
++    /// The legend keeps its id; its old text bounds become the inside of the same rectangle.
++    pub fn migrate_legend_boxes(&mut self) -> usize {
++        let mut changes = Vec::new();
++        for pair in self.elements.windows(2) {
++            let [back, legend] = pair else { continue };
++            let ElementKind::Rectangle { fill, outline, width, radius } = back.kind else { continue };
++            if back.name != "Legend Box" || back.id.checked_add(1) != Some(legend.id)
++                || !back.visible || !legend.visible || back.locked || legend.locked
++                || !(0.0..=50.0).contains(&radius)
++                || !matches!(legend.kind, ElementKind::Legend { .. }) || !legend.legend_box.is_default()
++            {
++                continue;
++            }
++            let insets = [
++                legend.x - back.x, legend.y - back.y,
++                back.x + back.w - legend.x - legend.w, back.y + back.h - legend.y - legend.h,
++            ];
++            if !insets.iter().all(|p| (-1e-9..=MAX_LEGEND_PADDING).contains(p)) {
++                continue;
++            }
++            let shared = self.elements.iter().any(|e| {
++                e.visible && e.id != back.id && e.id != legend.id
++                    && !matches!(e.kind, ElementKind::MapFrame { .. })
++                    && if matches!(e.kind, ElementKind::Legend { .. } | ElementKind::Colorbar { .. }) {
++                        e.x < back.x + back.w && back.x < e.x + e.w
++                            && e.y < back.y + back.h && back.y < e.y + e.h
++                    } else {
++                        back.contains(e.x, e.y) && back.contains(e.x + e.w, e.y + e.h)
++                    }
++            });
++            if shared {
++                continue;
++            }
++            changes.push((
++                back.id, legend.id, (back.x, back.y, back.w, back.h),
++                LegendBox { fill, outline, width, radius, padding: insets.map(|p| p.max(0.0)) },
++            ));
++        }
++        for &(background, id, (x, y, w, h), style) in &changes {
++            if let Some(legend) = self.element_mut(id) {
++                (legend.x, legend.y, legend.w, legend.h) = (x, y, w, h);
++                legend.legend_box = style;
++            }
++            self.elements.retain(|e| e.id != background);
++        }
++        changes.len()
+     }
+ 
+     /// Keeps the page and elements sane after loading or editing (layout files are untrusted):
+@@ -1439,6 +1547,7 @@
+                     }
+                 }
+                 ElementKind::Legend { exclude, columns, .. } => {
++                    e.legend_box.clamp(e.w, e.h);
+                     // Names stay whole: a layer's own name isn't cut, and a cut one would no
+                     // longer match it.
+                     cut |= exclude.len() > MAX_LEGEND_EXCLUDED;
+@@ -1463,6 +1572,7 @@
+             let kind_changed = !matches!(e.kind, ElementKind::Picture { .. }) && e.kind != before.kind;
+             changed.push((
+                 kind_changed
++                    || e.legend_box != before.legend_box
+                     || (e.id, &e.name, e.x, e.y, e.w, e.h, e.visible, e.locked)
+                         != (before.id, &before.name, before.x, before.y, before.w, before.h, before.visible, before.locked),
+                 cut,
+@@ -1695,6 +1805,43 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn generated_legend_backgrounds_merge_without_moving_the_rows() {
++        fn sample(background: &str, shown: bool) -> (Layout, u32, u32) {
++            let mut layout = Layout::new("Legacy", 100.0, 100.0);
++            let back = layout.add(
++                background, (8.0, 12.0, 50.0, 30.0),
++                ElementKind::Rectangle { fill: Rgba::rgb(255, 255, 255), outline: Rgba::rgb(0, 0, 0), width: 0.8, radius: 2.0 },
++            );
++            layout.element_mut(back).unwrap().visible = shown;
++            let legend = layout.add(
++                "Legend", (10.0, 15.0, 45.0, 25.0),
++                ElementKind::Legend { frame: 1, title: String::new(), all_classes: false, hide_other: false, exclude: vec![], columns: 1 },
++            );
++            (layout, back, legend)
++        }
++        let (mut layout, back, legend) = sample("Legend Box", true);
++        assert_eq!(layout.migrate_legend_boxes(), 1);
++        assert!(layout.element(back).is_none());
++        let legend = layout.element(legend).unwrap();
++        assert_eq!(legend.legend_box.padding, [2.0, 3.0, 3.0, 2.0]);
++        assert_eq!(legend.legend_box.width, 0.8);
++        assert_eq!(legend.legend_box.content_rect((legend.x, legend.y, legend.w, legend.h)), (10.0, 15.0, 45.0, 25.0));
++        assert_eq!(layout.migrate_legend_boxes(), 0);
++
++        for (name, visible) in [("Rectangle", true), ("Legend Box", false)] {
++            let (mut original, _, _) = sample(name, visible);
++            let before = original.clone();
++            assert_eq!(original.migrate_legend_boxes(), 0);
++            assert_eq!(original, before);
++        }
++        let (mut shared, _, _) = sample("Legend Box", true);
++        shared.add("Shared surround", (9.0, 12.5, 20.0, 1.0), ElementKind::north_arrow(1));
++        let before = shared.clone();
++        assert_eq!(shared.migrate_legend_boxes(), 0);
++        assert_eq!(shared, before);
++    }
+ 
+     #[test]
+     fn a_hollow_border_only_picks_its_stroke() {
+--- a/crates/render/src/layout.rs
++++ b/crates/render/src/layout.rs
+@@ -186,10 +186,15 @@
+ fn element_bounds(layout: &Layout, id: u32, dpi: f64) -> Option<Option<(tiny_skia::IntRect, f64, [f64; 4])>> {
+     let e = layout.element(id)?;
+     let (w, h, k) = page_geometry(layout, dpi);
+-    let x0 = (e.x * k).floor().clamp(0.0, f64::from(w));
+-    let y0 = (e.y * k).floor().clamp(0.0, f64::from(h));
+-    let x1 = ((e.x + e.w) * k).ceil().clamp(0.0, f64::from(w));
+-    let y1 = ((e.y + e.h) * k).ceil().clamp(0.0, f64::from(h));
++    let stroke = if matches!(e.kind, ElementKind::Legend { .. }) && e.legend_box.outline.a() > 0 {
++        e.legend_box.width * k / PT_PER_MM / 2.0
++    } else {
++        0.0
++    };
++    let x0 = (e.x * k - stroke).floor().clamp(0.0, f64::from(w));
++    let y0 = (e.y * k - stroke).floor().clamp(0.0, f64::from(h));
++    let x1 = ((e.x + e.w) * k + stroke).ceil().clamp(0.0, f64::from(w));
++    let y1 = ((e.y + e.h) * k + stroke).ceil().clamp(0.0, f64::from(h));
+     let bounds = tiny_skia::IntRect::from_xywh(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32);
+     Some(bounds.map(|b| (b, k, [x0 / k, y0 / k, (x1 - x0) / k, (y1 - y0) / k])))
+ }
+@@ -355,6 +360,13 @@
+                 }
+             }
+             ElementKind::Legend { frame: f, title, all_classes, hide_other, exclude, columns } => {
++                let frame_style = e.legend_box;
++                draw_rectangle(&mut pm, r, (frame_style.fill, frame_style.outline, frame_style.width, frame_style.radius), ppp);
++                let (left, top, width, height) = frame_style.content_rect((0.0, 0.0, e.w, e.h));
++                let Some(r) = Rect::from_xywh(
++                    r.left() + (left * k) as f32, r.top() + (top * k) as f32,
++                    (width * k) as f32, (height * k) as f32,
++                ) else { continue };
+                 if let Some(&(_, mi, cam, ..)) = frame(*f)
+                     && let Some(map) = maps.get(mi)
+                 {
+@@ -440,22 +452,7 @@
+                 }
+             }
+             ElementKind::Rectangle { fill, outline, width, radius } => {
+-                // Square corners filled as before, so an existing layout draws to the same pixels.
+-                let rounded = rounded_rect(r, (*radius * PT_PER_MM * ppp) as f32);
+-                match &rounded {
+-                    Some(p) => pm.fill_path(p, &paint(*fill, 1.0), FillRule::Winding, Transform::identity(), None),
+-                    None => pm.fill_rect(r, &paint(*fill, 1.0), Transform::identity(), None),
+-                }
+-                let p = rounded.unwrap_or_else(|| PathBuilder::from_rect(r));
+-                if *width > 0.0 {
+-                    pm.stroke_path(
+-                        &p,
+-                        &paint(*outline, 1.0),
+-                        &Stroke { width: (*width as f32) * ppp as f32, ..Stroke::default() },
+-                        Transform::identity(),
+-                        None,
+-                    );
+-                }
++                draw_rectangle(&mut pm, r, (*fill, *outline, *width, *radius), ppp);
+             }
+             ElementKind::Ellipse { fill, outline, width } => {
+                 if let Some(p) = PathBuilder::from_oval(r) {
+@@ -584,6 +581,24 @@
+         },
+     };
+     rustgis_map::graphics::expand(&t, &v)
++}
++
++/// Common shape and legend backing, shared by raster previews and recorded exports.
++fn draw_rectangle(pm: &mut Canvas, r: Rect, (fill, outline, width, radius): (Rgba, Rgba, f64, f64), ppp: f64) {
++    let rounded = rounded_rect(r, (radius * PT_PER_MM * ppp) as f32);
++    if fill.a() > 0 {
++        match &rounded {
++            Some(p) => pm.fill_path(p, &paint(fill, 1.0), FillRule::Winding, Transform::identity(), None),
++            None => pm.fill_rect(r, &paint(fill, 1.0), Transform::identity(), None),
++        }
++    }
++    if outline.a() > 0 && width > 0.0 {
++        let path = rounded.unwrap_or_else(|| PathBuilder::from_rect(r));
++        pm.stroke_path(
++            &path, &paint(outline, 1.0), &Stroke { width: (width * ppp) as f32, ..Stroke::default() },
++            Transform::identity(), None,
++        );
++    }
+ }
+ 
+ /// A rectangle with its corners rounded by `rad` pixels (at most half its shorter side), each a
+@@ -4314,7 +4329,8 @@
+             width = width.max(hi.max(0.0) - lo.min(0.0));
+             height += title_style.size.unwrap_or(9.0) as f32 * 2.0;
+         }
+-        let (w, h) = (width as f64 * 25.4 / 96.0, height as f64 * 25.4 / 96.0);
++        let [left, top, right, bottom] = e.legend_box.padding;
++        let (w, h) = (width as f64 / PT_PER_MM + left + right, height as f64 / PT_PER_MM + top + bottom);
+         if w > e.w + 0.01 || h > e.h + 0.01 {
+             out.push((e.id, w, h));
+         }
+--- a/crates/ui-egui/src/layoutview.rs
++++ b/crates/ui-egui/src/layoutview.rs
+@@ -1919,6 +1919,51 @@
+             },
+         );
+     });
++    if matches!(e.kind, ElementKind::Legend { .. }) {
++        use rustgis_engine::map::layout::{MAX_LEGEND_PADDING, MIN_ELEMENT_MM};
++        let style = e.legend_box;
++        crate::textform::section(ui, "Legend border and background", |ui| {
++            egui::Grid::new(("legend_box", id)).num_columns(2).min_col_width(crate::textform::LABEL_W).spacing(vec2(8.0, 6.0)).show(ui, |ui| {
++                for (label, key, value) in [("Background", "fill", style.fill), ("Outline", "outline", style.outline)] {
++                    ui.label(tl!(label));
++                    let mut color = crate::theme::c32(value);
++                    let response = crate::widgets::color_button(ui, &mut color);
++                    if response.changed() {
++                        crate::widgets::one_step_per_press(app, &response);
++                        update(app, json!({key: crate::theme::rgba(color).hex()}));
++                    }
++                    ui.end_row();
++                }
++                let [left, top, right, bottom] = style.padding;
++                let limits = [
++                    ("Outline width", "widthPt", style.width * 72.0 / 96.0, 37.5, " pt", None),
++                    ("Legend corner radius", "radius", style.radius, 50.0, " mm", None),
++                    ("Legend left padding", "padLeft", left, (e.w - right - MIN_ELEMENT_MM).clamp(0.0, MAX_LEGEND_PADDING), " mm", Some(0)),
++                    ("Legend top padding", "padTop", top, (e.h - bottom - MIN_ELEMENT_MM).clamp(0.0, MAX_LEGEND_PADDING), " mm", Some(1)),
++                    ("Legend right padding", "padRight", right, (e.w - left - MIN_ELEMENT_MM).clamp(0.0, MAX_LEGEND_PADDING), " mm", Some(2)),
++                    ("Legend bottom padding", "padBottom", bottom, (e.h - top - MIN_ELEMENT_MM).clamp(0.0, MAX_LEGEND_PADDING), " mm", Some(3)),
++                ];
++                for (label, key, original, max, units, inset) in limits {
++                    let label = ui.label(tl!(label));
++                    let mut value = original;
++                    let drag = Dragged::lend(ui, drag_key(key), &mut value);
++                    let response = ui.add(
++                        egui::DragValue::new(&mut value).update_while_editing(false).range(0.0..=max).speed(0.1).max_decimals(2).suffix(units),
++                    ).labelled_by(label.id);
++                    if drag.settled(ui, &response, &mut value) && (value - original).abs() > 1e-6 {
++                        if let Some(inset) = inset {
++                            let mut padding = style.padding;
++                            padding[inset] = value;
++                            update(app, json!({"padding": padding}));
++                        } else {
++                            update(app, json!({key: value}));
++                        }
++                    }
++                    ui.end_row();
++                }
++            });
++        });
++    }
+     if matches!(e.kind, ElementKind::Legend { .. } | ElementKind::ScaleBar { .. }) {
+         let groups = if matches!(e.kind, ElementKind::Legend { .. }) {
+             vec![("标题文字", "title", &e.typography.title, 12.0, true), ("条目文字", "label", &e.typography.labels, 9.0, false)]

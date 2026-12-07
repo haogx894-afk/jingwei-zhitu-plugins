@@ -1,0 +1,72 @@
+name: jingwei-zhitu-dsh
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7311:5432"
+    environment:
+      POSTGRES_USER: retouch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: retouch
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retouch -d retouch"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.27@sha256:62521129b7f2a66f7f0b4e4be612736ff0989e9e502746f3dc42de4e7b54c9d8
+    restart: unless-stopped
+    command: mini -dir=/data -s3.port=9000 -admin.ui=false -webdav=false
+    ports:
+      - "127.0.0.1:7313:9000"
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-retouch}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-retouch_dev}
+      S3_BUCKET: ${S3_BUCKET:-retouch}
+    volumes:
+      - seaweedfs_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9333/cluster/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  # API 与迁移仅在部署时启用：docker compose --profile deploy up -d
+  migrate:
+    profiles: ["deploy"]
+    build: .
+    command: alembic upgrade head
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://retouch:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/retouch
+      S3_ENDPOINT: http://seaweedfs:9000
+    depends_on:
+      postgres: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+
+  app:
+    profiles: ["deploy"]
+    build: .
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 7302
+    ports:
+      - "127.0.0.1:7302:7302"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://retouch:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/retouch
+      S3_ENDPOINT: http://seaweedfs:9000
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:7313}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+
+volumes:
+  pg_data:
+  seaweedfs_data:
+    name: ${S3_DATA_VOLUME:-jingwei-zhitu-dsh_s3_data}

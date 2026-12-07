@@ -1,0 +1,38 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "研究区"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              116.005,
+              39.002
+            ],
+            [
+              116.025,
+              39.002
+            ],
+            [
+              116.025,
+              39.018
+            ],
+            [
+              116.005,
+              39.018
+            ],
+            [
+              116.005,
+              39.002
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

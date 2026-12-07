@@ -1,0 +1,142 @@
+--- a/crates/map/src/layout.rs
++++ b/crates/map/src/layout.rs
+@@ -1155,6 +1155,26 @@
+     pub fn contains(&self, x: f64, y: f64) -> bool {
+         x >= self.x && x <= self.x + self.w && y >= self.y && y <= self.y + self.h
+     }
++
++    fn painted_at(&self, x: f64, y: f64, tolerance: f64) -> bool {
++        let ElementKind::Rectangle { fill, outline, width, radius } = &self.kind else {
++            return self.contains(x, y);
++        };
++        if fill.a() != 0 {
++            return self.contains(x, y);
++        }
++        if outline.a() == 0 || *width <= 0.0 {
++            return false;
++        }
++        let half_w = self.w / 2.0;
++        let half_h = self.h / 2.0;
++        let radius = radius.clamp(0.0, half_w.min(half_h));
++        let dx = (x - self.x - half_w).abs() - (half_w - radius);
++        let dy = (y - self.y - half_h).abs() - (half_h - radius);
++        // Distance to the rounded rectangle's outline. Stroke widths are in points.
++        let distance = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
++        distance.abs() <= width * (25.4 / 72.0) / 2.0 + tolerance
++    }
+ }
+ 
+ /// A map series: one page per feature of an index layer, the main frame zoomed to each.
+@@ -1268,9 +1288,18 @@
+         self.elements.iter().find(|e| matches!(e.kind, ElementKind::MapFrame { .. })).map(|e| e.id)
+     }
+ 
+-    /// The topmost element at a page point (mm).
++    /// The topmost element at a page point (mm). Hollow rectangles are selectable on their stroke.
+     pub fn hit(&self, x: f64, y: f64) -> Option<u32> {
+-        self.elements.iter().rev().find(|e| e.visible && e.contains(x, y)).map(|e| e.id)
++        self.hit_near(x, y, 0.0)
++    }
++
++    /// Adds a pointer tolerance (mm) when picking the stroke of a hollow rectangle.
++    pub fn hit_near(&self, x: f64, y: f64, tolerance: f64) -> Option<u32> {
++        self.elements
++            .iter()
++            .rev()
++            .find(|e| e.visible && e.painted_at(x, y, tolerance))
++            .map(|e| e.id)
+     }
+ 
+     /// Where element `id` is drawn among the others, and how many there are: 0 is drawn first,
+@@ -1668,6 +1697,35 @@
+     use super::*;
+ 
+     #[test]
++    fn a_hollow_border_only_picks_its_stroke() {
++        let mut layout = Layout::new("Page", 100.0, 100.0);
++        let filled = layout.add(
++            "Background",
++            (10.0, 10.0, 80.0, 80.0),
++            ElementKind::Rectangle { fill: Rgba::rgb(255, 255, 255), outline: Rgba::TRANSPARENT, width: 0.0, radius: 0.0 },
++        );
++        let border = layout.add(
++            "Border",
++            (10.0, 10.0, 80.0, 80.0),
++            ElementKind::Rectangle { fill: Rgba::TRANSPARENT, outline: Rgba::rgb(0, 0, 0), width: 0.8, radius: 5.0 },
++        );
++        assert_eq!(layout.hit(50.0, 50.0), Some(filled));
++        assert_eq!(layout.hit(10.0, 50.0), Some(border));
++        assert_eq!(layout.hit_near(10.8, 50.0, 1.0), Some(border));
++        assert_eq!(layout.hit(10.0, 10.0), Some(filled));
++        assert_eq!(layout.hit(50.0, 5.0), None);
++        let invisible = layout.add(
++            "Invisible",
++            (10.0, 10.0, 80.0, 80.0),
++            ElementKind::Rectangle { fill: Rgba::TRANSPARENT, outline: Rgba::TRANSPARENT, width: 2.0, radius: 0.0 },
++        );
++        assert_eq!(layout.hit(50.0, 50.0), Some(filled));
++        assert_eq!(layout.hit(10.0, 50.0), Some(border));
++        layout.element_mut(invisible).unwrap().visible = false;
++        assert_eq!(layout.hit(50.0, 50.0), Some(filled));
++    }
++
++    #[test]
+     fn elements_are_arranged_in_the_drawing_order() {
+         let mut l = Layout::new("L", 100.0, 100.0);
+         let rect = || ElementKind::Rectangle { fill: Rgba::rgb(0, 0, 0), outline: Rgba::rgb(0, 0, 0), width: 0.0, radius: 0.0 };
+--- a/crates/ui-egui/src/layoutview.rs
++++ b/crates/ui-egui/src/layoutview.rs
+@@ -898,10 +898,15 @@
+     rustgis_engine::render::layout::PageInfo { page: page + 1, pages, page_name }
+ }
+ 
++/// The visible layout object under a mouse point. Give thin printed strokes three screen points.
++fn canvas_hit(layout: &Layout, page: Rect, s: f32, p: Pos2) -> Option<u32> {
++    let (x, y) = to_mm(page, s, p);
++    layout.hit_near(x, y, 3.0 / f64::from(s))
++}
++
+ /// The map frame under a screen point, when map frames are being navigated.
+ fn nav_frame(app: &RustGisApp, layout: &Layout, page: Rect, s: f32, p: Pos2) -> Option<u32> {
+-    let (x, y) = to_mm(page, s, p);
+-    layout.hit(x, y).filter(|id| {
++    canvas_hit(layout, page, s, p).filter(|id| {
+         app.layout.navigate && layout.element(*id).is_some_and(|e| !e.locked && matches!(e.kind, ElementKind::MapFrame { .. }))
+     })
+ }
+@@ -1033,8 +1038,7 @@
+             _ if navigating => ui.ctx().set_cursor_icon(CursorIcon::Grab),
+             _ if matches!(app.layout.drag, Some(Drag::Move(..))) => ui.ctx().set_cursor_icon(CursorIcon::Move),
+             _ if app.layout.drag.is_none() && app.layout.tool.is_none() && {
+-                let (x, y) = to_mm(page, s, p);
+-                layout.hit(x, y).is_some_and(|id| !locked(layout, id))
++                canvas_hit(layout, page, s, p).is_some_and(|id| !locked(layout, id))
+             } =>
+             {
+                 ui.ctx().set_cursor_icon(CursorIcon::Move)
+@@ -1047,14 +1051,14 @@
+     // little by the release. A press serves one click or drag, never a later one.
+     let pressed = if resp.clicked() || resp.drag_started() { app.layout.pressed.take() } else { None };
+     if resp.clicked()
+-        && let Some(p) = pointer_mm
++        && let Some(p) = resp.interact_pointer_pos()
+         && pressed.or(resp.interact_pointer_pos()).is_none_or(|pos| {
+             ruler_at(&app.layout, resp.rect, pos).is_none()
+                 && handle_at(app, layout, page, s, pos).is_none()
+                 && rotate_at(app, layout, page, s, pos).is_none()
+         })
+     {
+-        app.layout.selected = layout.hit(p.0, p.1);
++        app.layout.selected = canvas_hit(layout, page, s, p);
+         // A click on the element already selected brings back the pane closed over it.
+         if app.layout.selected.is_some_and(|id| app.layout.formatted == Some((li, id))) {
+             app.ui.open_right(crate::RightPane::Format);
+@@ -1085,7 +1089,7 @@
+         app.layout.drag = if let Some((id, c)) = rotate {
+             element_angle(layout, id).map(|a| Drag::Rotate(id, a, screen_angle(c, origin)))
+         } else {
+-            match (ruler, handle, guide, layout.hit(p.0, p.1)) {
++            match (ruler, handle, guide, canvas_hit(layout, page, s, origin)) {
+                 (Some(vertical), ..) => Some(Drag::NewGuide(vertical)),
+                 (None, Some((id, h)), ..) => Some(Drag::Resize(id, h, p)),
+                 (None, None, Some((vertical, i)), _) => Some(Drag::Guide(vertical, i)),

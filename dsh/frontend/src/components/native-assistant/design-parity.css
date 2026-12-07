@@ -1,0 +1,53 @@
+/* Approved 7325 v2.8: compact disclosure, timeline, composer and movable glass handle. */
+.native-site .gis-assistant .execution-process{border:1px solid var(--wb-line,#d7dfe9);border-radius:8px;background:var(--wb-sub,#f5f7fa);margin:0 0 18px;font-size:12px;overflow:hidden}
+.native-site .gis-assistant .execution-process>summary{display:flex;align-items:center;gap:8px;min-height:36px;padding:7px 10px;list-style:none;cursor:pointer;user-select:none}
+.native-site .gis-assistant .execution-process>summary::after{content:none}
+.native-site .gis-assistant .execution-process>summary:hover{background:var(--wb-hover,#eaf0fa)}
+.native-site .gis-assistant .process-label{font-size:12px;font-weight:500;color:var(--wb-text,#263345)}
+.native-site .gis-assistant .process-status{display:flex;align-items:center;color:#42735a}
+.native-site .gis-assistant .process-status .icon{width:15px;height:15px}
+.native-site .gis-assistant .process-count{font-size:10px;color:var(--wb-muted,#627289);padding:0 5px;border:1px solid var(--wb-line,#d7dfe9);border-radius:4px;line-height:17px;white-space:nowrap}
+.native-site .gis-assistant .process-chevron{display:flex;margin-left:auto;color:var(--wb-muted,#627289);transition:transform .15s}
+.gis-assistant .process-chevron .icon{width:14px;height:14px}
+.native-site .gis-assistant .execution-process[open] .process-chevron{transform:rotate(90deg)}
+.native-site .gis-assistant .process-content{padding:0;margin:0;border:0}
+.native-site .gis-assistant .process-timeline{list-style:none;margin:3px 12px 0;padding:0 0 0 2px}
+.native-site .gis-assistant .execution-step{position:relative;display:flex;gap:10px;margin:0;padding:3px 0 12px;line-height:1.5;min-width:0}
+.gis-assistant .execution-step:not(:last-child)::before{content:'';position:absolute;left:7px;top:20px;bottom:0;width:1px;background:var(--wb-line,#d7dfe9)}
+.native-site .gis-assistant .step-point{width:15px;height:17px;flex:0 0 15px;line-height:17px;color:#42735a}
+.gis-assistant .step-point .icon{width:13px;height:13px}
+.gis-assistant .tool-record,.gis-assistant .process-update{min-width:0;flex:1}
+.native-site .gis-assistant .tool-record>summary{display:block;padding:0;list-style:none;cursor:pointer}
+.gis-assistant .tool-record>summary::-webkit-details-marker{display:none}
+.native-site .gis-assistant .tool-record b{font-size:12px;font-weight:500;color:var(--wb-text,#263345)}
+.native-site .gis-assistant .step-status{display:block;font-size:11px;color:var(--wb-muted,#627289);margin:2px 0 0}
+.native-site .gis-assistant .process-boundary{margin:0;padding:0 12px 10px;font-size:10px;color:var(--wb-muted,#627289)}
+.native-site[data-native-theme=dark] .gis-assistant .process-status,.native-site[data-native-theme=dark] .gis-assistant .step-point{color:#91b9a4}
+.native-site .gis-assistant .execution-process[data-state=failed] .process-status,.native-site .gis-assistant .execution-step.failed .step-point{color:#b9843e}
+.native-site .gis-assistant .execution-process[data-state=paused] .process-status{color:var(--wb-muted,#627289)}
+.native-site .gis-assistant .compact-header{height:40px;min-height:40px;flex:0 0 40px;padding:4px 10px;gap:1px}
+.native-site .gis-assistant .assistant-identity strong{font-size:14px;gap:6px}
+.native-site .gis-assistant .assistant-identity strong .icon{width:18px;height:18px;color:var(--wb-blue,#376bc1)}
+.native-site .gis-assistant .compact-model{display:none}
+.native-site .gis-assistant .composer{padding:8px 10px 10px;border-top:0}
+.native-site .gis-assistant .box{padding:0;border-radius:9px;overflow:hidden;background:var(--wb-field,#fff)}
+.native-site .gis-assistant .box textarea{display:block;height:60px;min-height:60px;max-height:140px;resize:none;padding:10px 11px 4px;font-size:13px;line-height:21px}
+.native-site .gis-assistant .box-foot{padding:3px 6px 6px;gap:5px;min-height:37px}
+.native-site .gis-assistant .box-foot .hint{margin-left:auto;font-size:10px;white-space:nowrap}
+.native-site .gis-assistant .box-foot .send{width:28px;height:28px;min-height:28px;flex:none;padding:5px;border-radius:7px;margin-left:0}
+.native-site .gis-assistant .box-foot .active-skill-chip{margin:0;max-width:120px;min-width:0;font-size:11px;padding:2px 6px;border:1px solid var(--wb-line,#d7dfe9)}
+.native-site .gis-assistant .task-status{display:flex;align-items:center;gap:8px;padding:5px 12px;min-height:30px;flex-shrink:0;font-size:12px;color:var(--wb-muted,#627289)}
+.gis-assistant .task-status>span:nth-child(2){flex:1;min-width:0}
+.gis-assistant .task-status button{font-size:11px;padding:2px 5px;color:var(--wb-text,#263345)}
+.native-site .gis-assistant .rail{width:34px;height:66px;filter:none}
+.native-site .gis-assistant .rail-open{width:34px;height:66px;padding:8px 4px 7px;gap:5px;clip-path:none;border-radius:14px 0 0 14px;border:1px solid #8296af55;border-right:0;background:rgba(249,251,255,.85);color:#425b78;backdrop-filter:blur(16px) saturate(125%);-webkit-backdrop-filter:blur(16px) saturate(125%);box-shadow:-2px 2px 12px #24384c15,inset 1px 0 0 #fff9;cursor:grab;touch-action:none;user-select:none}
+.native-site[data-native-theme=dark] .gis-assistant .rail-open{background:rgba(25,29,35,.82);border-color:#ffffff30;color:#d7e4f6;box-shadow:-2px 2px 12px #0002,inset 1px 0 0 #ffffff0a}
+.native-site .gis-assistant .rail-open:hover,.native-site .gis-assistant .rail-open:focus-visible,.native-site .gis-assistant .rail-open.dragging{background:rgba(233,241,251,.96);border-color:#7399cb;color:#244c80}
+.native-site[data-native-theme=dark] .gis-assistant .rail-open:hover,.native-site[data-native-theme=dark] .gis-assistant .rail-open:focus-visible,.native-site[data-native-theme=dark] .gis-assistant .rail-open.dragging{background:rgba(46,53,63,.94);border-color:#90b6e277;color:#fff}
+.native-site .gis-assistant .rail-open.dragging{cursor:grabbing}
+.gis-assistant .edge-grip{width:12px;height:3px;border-radius:2px;background:currentColor;opacity:.35}
+.native-site .gis-assistant .rail-open .icon{width:18px;height:18px;flex:none}
+.gis-assistant .edge-label{font-size:10px;font-weight:600;line-height:12px;letter-spacing:.4px}
+@media(pointer:coarse){.native-site .gis-assistant .rail,.native-site .gis-assistant .rail-open{width:44px}}
+@container(max-width:400px){.native-site .gis-assistant .box-foot .hint{display:none}}
+@media(prefers-reduced-motion:reduce){.native-site .gis-assistant .process-chevron{transition:none}}

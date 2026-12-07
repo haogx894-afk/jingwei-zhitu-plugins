@@ -1,0 +1,3 @@
+# Same documentation engine as the upstream site.
+zensical==0.1.2
+zensical-ui==0.0.42

@@ -1,0 +1,63 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans:
+    system-ui, -apple-system, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+
+  --color-ink: #f7f4fb;
+  --color-muted: #b7afc5;
+  --color-faint: #81778f;
+  --color-line: #30283b;
+  --color-line-strong: #4b3e5b;
+  --color-paper: #17121f;
+  --color-canvas: #0e0a14;
+  --color-soft: #21192b;
+  --color-dark: #08060c;
+
+  --color-brand: #b266ff;
+  --color-brand-strong: #a855f7;
+  --color-brand-soft: #301945;
+  --color-accent: #e8ff77;
+
+  --color-danger: #ff7b8d;
+  --color-success: #63e6a5;
+
+  --radius-chip: 8px;
+  --radius-card: 18px;
+  --radius-control: 12px;
+  --radius-panel: 26px;
+
+  --shadow-card: 0 16px 42px rgb(25 31 26 / 0.09);
+  --shadow-control: 0 8px 22px rgb(27 31 27 / 0.08);
+  --shadow-lift: 0 20px 46px -18px rgb(20 26 20 / 0.18);
+  --shadow-panel: 0 28px 72px -26px rgb(20 26 20 / 0.3);
+
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    min-width: 320px;
+  }
+
+  :focus-visible {
+    @apply outline-brand outline-2 outline-offset-2;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.brand-icon-light{display:none}.brand-icon-dark{display:block}.native-auth .brand-icon-light{display:block}.native-auth .brand-icon-dark{display:none}

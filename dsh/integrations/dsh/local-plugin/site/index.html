@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>经纬知图·本地体验</title><link rel="stylesheet" href="style.css"></head><body>
+<header><strong>经纬知图 · 本地体验</strong><span id="status" role="status">正在连接当前会话…</span></header>
+<nav aria-label="本地工程操作"><button id="import">导入数据</button><button id="save">保存</button><button id="backup">下载工程备份</button><button id="restore">打开工程备份</button><button id="versions">版本记录</button><button id="export">导出地图 PNG</button><button id="skills">制图技能</button><button id="help">使用说明</button></nav>
+<input id="data-file" type="file" hidden multiple><input id="project-file" type="file" accept=".rgis,.json" hidden>
+<main><iframe id="engine" title="经纬知图完整 GIS" allow="clipboard-read; clipboard-write; fullscreen"></iframe><div id="cover">正在启动本地 GIS…</div></main>
+<footer><span>工程只保存在本机 · 无需经纬知图账号或 Docker</span><a id="download" hidden>下载刚导出的图</a></footer>
+<dialog id="detail"><button id="close">关闭</button><h2 id="detail-title"></h2><div id="detail-body"></div></dialog><script type="module" src="app.js"></script></body></html>

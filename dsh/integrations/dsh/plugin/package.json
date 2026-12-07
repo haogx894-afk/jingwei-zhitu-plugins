@@ -1,0 +1,37 @@
+{
+  "name": "@jwzt/dsh-workbench",
+  "version": "0.1.0-beta.20",
+  "private": true,
+  "description": "macOS DeepSeek Harness 中的完整经纬知图工作台，共享 GIS 引擎与工程，由 DSH 对话编排。",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "relay.js",
+    "control.js",
+    "demTransfer.js",
+    "fileImport.js",
+    "tools.js",
+    "dist/site",
+    "dist/cartography-skills.json",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  }
+}

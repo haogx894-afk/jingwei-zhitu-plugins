@@ -1,0 +1,1079 @@
+diff --git a/apps/rustgis-web/src/web.rs b/apps/rustgis-web/src/web.rs
+index 181f533..753985d 100644
+--- a/apps/rustgis-web/src/web.rs
++++ b/apps/rustgis-web/src/web.rs
+@@ -117,8 +117,8 @@ pub fn start() {
+         {
+             create.instance_descriptor.backends = eframe::wgpu::Backends::GL;
+         }
+-        let result = eframe::WebRunner::new()
+-            .start(
++        let runner = eframe::WebRunner::new();
++        let result = runner.start(
+                 canvas,
+                 options,
+                 Box::new(move |cc| {
+@@ -270,6 +270,24 @@ pub fn start() {
+                 }),
+             )
+             .await;
++        // Host RPC must not wait for requestAnimationFrame: hidden/occluded views
++        // can suspend rendering while the authenticated DSH connection stays live.
++        // Embed::listen validates source/origin and queues once; this listener drains
++        // that same queue on the JS event loop, under WebRunner's exclusive lock.
++        if result.is_ok() && flag(&query(), "harness-host") {
++            if let Some(window) = web_sys::window() {
++                runner.add_event_listener::<web_sys::MessageEvent>(window.as_ref(), "message", |_event, app_runner| {
++                    let ctx = app_runner.egui_ctx().clone();
++                    let shell = app_runner.app_mut::<WebShell>();
++                    if let Some(embed) = &mut shell.embed {
++                        if !embed.queue.borrow().is_empty() {
++                            embed.exchange(&mut shell.app, &ctx);
++                            shell.dirty.set(shell.app.session.dirty());
++                        }
++                    }
++                }).map_err(|e| log::error!("host message pump unavailable: {e:?}")).ok();
++            }
++        }
+         if let Some(el) = document.get_element_by_id(LOADING_ID) {
+             match result {
+                 Ok(()) => el.remove(),
+@@ -341,6 +359,7 @@ struct Embed {
+     origin: Rc<RefCell<Option<String>>>,
+     changes: crate::embed::Changes,
+     appearance: Option<(bool, f32)>,
++    harness: rustgis_engine::policy::harness::Harness,
+ }
+ 
+ impl Embed {
+@@ -373,7 +392,7 @@ impl Embed {
+         });
+         window.add_event_listener_with_callback("message", on_message.as_ref().unchecked_ref()).map_err(err)?;
+         on_message.forget();
+-        let embed = Embed { parent, queue, origin, changes: crate::embed::Changes::default(), appearance: None };
++        let embed = Embed { parent, queue, origin, changes: crate::embed::Changes::default(), appearance: None, harness: Default::default() };
+         // Nothing to hide in it, so it goes to whichever page embeds the app.
+         embed.post(&crate::embed::ready(), "*");
+         Ok(embed)
+@@ -409,6 +428,11 @@ impl Embed {
+ 
+     /// Runs the page's messages, then posts the project once a change here has settled.
+     fn exchange(&mut self, app: &mut RustGisApp, ctx: &egui::Context) {
++        if flag(&query(), "harness-host") {
++            app.host_harness = true;
++            app.host_assistant_open = false;
++            app.host_assistant_html = true;
++        }
+         use crate::embed::{Msg, key, parse};
+         let queued = std::mem::take(&mut *self.queue.borrow_mut());
+         for value in queued {
+@@ -457,6 +481,11 @@ impl Embed {
+                             "layers": m.layers.iter().map(|l| serde_json::json!({"id":l.id,"name":l.name,"fields":l.dataset.fields,"count":l.dataset.features.len(),"count_scope":if l.is_streamed(){"loaded"}else{"complete"},"kind":if l.raster.is_some(){"raster"}else{"vector"},"renderer":l.renderer,"visible":l.visible})).collect::<Vec<_>>()
+                         })).collect();
+                         Ok(serde_json::json!({"focus":app.host_workbench_focus,"unified_header":app.host_unified_header,"active_map":app.session.project.active_map,"active_layout":app.session.active_layout,"selected":app.layout.selected,"maps":maps,"layouts":app.session.project.layouts}))
++                    } else if flag(&query(), "agent-host") && command == "ui.hostHarnessCommand" {
++                        self.harness.run(&mut app.session, &params)
++                    } else if flag(&query(), "agent-host") && command == "ui.hostHarnessCancel" {
++                        self.harness.cancel();
++                        Ok(serde_json::json!({"canceled":true}))
+                     } else if flag(&query(), "agent-host") && command == "ui.hostCommand" {
+                         match params["command"].as_str() {
+                             Some(cmd) => app.run_by_user(cmd, params["params"].clone()),
+@@ -494,7 +523,9 @@ impl Embed {
+                             app.open_bytes(name,&bytes?)
+                         })()
+                     } else if flag(&query(), "agent-host") && command == "ui.assistant.action" {
+-                        app.run_host_assistant_action(&params, ctx)
++                        if flag(&query(), "harness-host") {
++                            Err("Use the bound DSH conversation".into())
++                        } else { app.run_host_assistant_action(&params, ctx) }
+                     } else if flag(&query(), "agent-host") && matches!(command.as_str(), "ui.hostToolContext" | "ui.hostToolBegin" | "ui.hostToolFinish" | "ui.hostToolResumeAuthority") {
+                         app.host_tool_rpc(&command, &params)
+                     } else if crate::embed::runnable(&command) {
+@@ -507,6 +538,11 @@ impl Embed {
+                 None => {}
+             }
+         }
++        if flag(&query(), "harness-host") {
++            if let Some(request) = app.host_export_request.take() {
++                self.answer(&serde_json::json!({"rustgis":"host-export", "request":request}));
++            }
++        }
+         if flag(&query(), "agent-host") && app.take_host_projects_request() { self.answer(&serde_json::json!({"rustgis":"host-projects"})); }
+         if flag(&query(), "agent-host") && app.take_host_attachment_request() {
+             self.answer(&serde_json::json!({"rustgis":"assistant-attach"}));
+@@ -531,6 +567,7 @@ impl Embed {
+ }
+ 
+ impl eframe::App for WebShell {
++    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> { Some(self) }
+     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+         // The GPU map backend draws inside egui's wgpu pass; hand over the render state.
+         self.app.set_render_state(frame.wgpu_render_state().cloned());
+diff --git a/crates/engine/Cargo.toml b/crates/engine/Cargo.toml
+index dd98fd8..2713d46 100644
+--- a/crates/engine/Cargo.toml
++++ b/crates/engine/Cargo.toml
+@@ -9,6 +9,7 @@ description = "RustGIS L4: session, undo, command registry, ribbon feature catal
+ workspace = true
+ 
+ [dependencies]
++url = { workspace = true }
+ png = "0.18.1"
+ rustgis-geom = { workspace = true }
+ rustgis-data = { workspace = true }
+diff --git a/crates/engine/src/cmd/capability.rs b/crates/engine/src/cmd/capability.rs
+new file mode 100644
+index 0000000..8012d46
+--- /dev/null
++++ b/crates/engine/src/cmd/capability.rs
+@@ -0,0 +1,255 @@
++//! Read-only capability assessment. Never creates or consumes a Harness approval.
++use crate::{CmdResult, Session};
++use rustgis_analysis::ParamKind as K;
++use rustgis_data::{Dataset, GeometryType};
++use serde_json::{Value, json};
++
++pub(crate) fn enrich(s: &Session, p: &Value, mut result: Value) -> CmdResult {
++    let id = p["id"].as_str().unwrap();
++    let kind = p["kind"].as_str().unwrap();
++    let params = p.get("params");
++    if params.is_some_and(|v| !v.is_object()) {
++        return Err("params must be an object when supplied".into());
++    }
++    let mut issues = Vec::<String>::new();
++    let mut checked = Vec::<String>::new();
++    let mut remaining = vec!["科学适用性、数据质量、完整算法参数仍须在执行与结果回读中核验".to_owned()];
++    let mut runtime = "unknown";
++    let mut runtime_reason = "目录注册不等于此宿主已具备完整执行通道";
++    let mut complete_inputs = false;
++    if kind == "tool" {
++        let tool = rustgis_analysis::resolve_published(id).ok_or("tool no longer registered")?;
++        if tool.source().is_none() {
++            runtime = "available";
++            runtime_reason = "当前引擎内置分析实现；通过 gp.run 执行";
++        } else {
++            runtime = "blocked";
++            runtime_reason = "外部工具的运行器不在本 Harness 内部库执行范围";
++        }
++        for spec in tool.spec().params {
++            let supplied = params.and_then(|v| v.get(spec.name));
++            let relevant = spec.required || supplied.is_some();
++            if !relevant {
++                continue;
++            }
++            if params.is_some() && spec.required && spec.default.is_empty() && supplied.is_none() {
++                issues.push(format!("缺少必需参数 {}", spec.name));
++                continue;
++            }
++            let candidates: Vec<&Dataset> = s
++                .map()
++                .layers
++                .iter()
++                .filter(|l| !l.is_raster())
++                .map(|l| &l.dataset)
++                .chain(s.project.tables.iter().map(|t| &t.dataset))
++                .collect();
++            match spec.kind {
++                K::RasterLayer | K::RasterLayers | K::PolygonLayer | K::PointLayer | K::VectorLayer | K::VectorLayers | K::Layer => {
++                    let is_raster = matches!(spec.kind, K::RasterLayer | K::RasterLayers);
++                    let fits = |d: &Dataset| match spec.kind {
++                        K::PolygonLayer => d.geometry_type == GeometryType::Polygon,
++                        K::PointLayer => d.geometry_type == GeometryType::Point,
++                        K::VectorLayer | K::VectorLayers => d.geometry_type != GeometryType::None,
++                        _ => true,
++                    };
++                    let names: Vec<&str> = if is_raster {
++                        s.map()
++                            .layers
++                            .iter()
++                            .filter(|l| l.raster.as_ref().is_some_and(|r| r.data.is_some()))
++                            .map(|l| l.name.as_str())
++                            .collect()
++                    } else {
++                        candidates.iter().filter(|d| fits(d)).map(|d| d.name.as_str()).collect()
++                    };
++                    checked.push(format!("{}：候选类型 {:?}", spec.name, spec.kind));
++                    if let Some(value) = supplied {
++                        if let Some(name) = value.as_str() {
++                            if matches!(spec.kind, K::RasterLayers | K::VectorLayers) {
++                                remaining.push(format!("{} 的多输入列表在执行时解析", spec.name));
++                            } else if names.iter().filter(|n| **n == name).count() != 1 {
++                                issues.push(format!("{}：需要唯一已加载的 {:?} 名称，未找到唯一的 {}", spec.name, spec.kind, name));
++                            }
++                        } else {
++                            remaining.push(format!("{} 的非名称引用须由实际执行器校验", spec.name));
++                        }
++                    } else if names.is_empty() {
++                        issues.push(format!("{}：没有已加载的 {:?} 候选", spec.name, spec.kind));
++                    }
++                }
++                K::NumericField | K::Field | K::CoordinateField => {
++                    let selected = params.and_then(|v| v.get("input")).and_then(Value::as_str);
++                    let ds: Vec<_> = candidates.iter().filter(|d| selected.is_none_or(|name| d.name == name)).collect();
++                    if let Some(field) = supplied.and_then(Value::as_str) {
++                        if !ds.iter().any(|d| d.fields.iter().any(|f| f.name == field)) {
++                            issues.push(format!("{}：所选输入没有字段 {}", spec.name, field));
++                        }
++                    } else if spec.required && !ds.iter().any(|d| !d.fields.is_empty()) {
++                        issues.push(format!("{}：没有可确认的 {:?} 候选", spec.name, spec.kind));
++                    }
++                    // Numeric text conversion, field associations and null handling belong to each executor.
++                    remaining.push(format!("{} 的字段类型、文本转换与缺失值规则须按本工具核验", spec.name));
++                }
++                K::Number => {
++                    if supplied.is_some_and(|v| v.as_f64().is_none()) {
++                        issues.push(format!("{} 必须为数值", spec.name));
++                    }
++                }
++                K::Bool => {
++                    if supplied.is_some_and(|v| !v.is_boolean()) {
++                        issues.push(format!("{} 必须为布尔值", spec.name));
++                    }
++                }
++                K::Choice(choices) => {
++                    if let Some(v) = supplied {
++                        if !v.as_str().is_some_and(|v| choices.contains(&v)) {
++                            issues.push(format!("{} 必须选自 {:?}", spec.name, choices));
++                        }
++                    }
++                }
++                _ => remaining.push(format!("{} 的详细约束在执行时校验", spec.name)),
++            }
++        }
++    } else {
++        if matches!(id, "cube.open" | "stac.addCube") {
++            runtime = "blocked";
++            runtime_reason = "当前 Harness 不支持 STAC 数据立方体；使用 stac.search 和 raster.addDem 获取真正栅格";
++        } else if matches!(
++            id,
++            "layout.inspect"
++                | "layout.edit"
++                | "raster.info"
++                | "raster.function"
++                | "raster.addDem"
++                | "stac.collections"
++                | "stac.search"
++                | "cube.catalog"
++                | "info.project"
++                | "topology.validate"
++        ) {
++            runtime = "available";
++            runtime_reason = "当前构建注册的内部命令及已接通的 Harness 执行通道";
++        }
++        if matches!(id, "layout.inspect" | "layout.edit") {
++            let inspect = super::layout::inspect_snapshot(s, params.unwrap_or(&json!({})));
++            match inspect {
++                Err(e) => issues.push(e),
++                Ok(current) => {
++                    checked.push("布局目标可读取".into());
++                    complete_inputs = id == "layout.inspect";
++                    if id == "layout.edit" {
++                        if let Some(params) = params {
++                            if params.get("expected") != current.get("expected") {
++                                issues.push("expected 缺失或过期，请重新 layout.inspect".into());
++                            }
++                            if !params.get("edits").is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty())) {
++                                issues.push("edits 必须为非空数组".into());
++                            }
++                        }
++                        remaining.push("逐项编辑对象、单位和属性值在执行时校验".into());
++                    }
++                }
++            }
++        }
++        if matches!(id, "raster.info" | "raster.function") {
++            let names: Vec<_> = s.map().layers.iter().filter(|l| l.raster.as_ref().is_some_and(|r| r.data.is_some())).collect();
++            if let Some(params) = params {
++                let name = params.get("layer").and_then(Value::as_str).filter(|v| !v.trim().is_empty());
++                if id == "raster.function" && name.is_none() {
++                    issues.push("layer 必须是已有栅格的名称字符串；先 inspect 获取名称".into());
++                } else {
++                    let selected = if id == "raster.info" { s.layer_id(params).ok() } else { None };
++                    let layers: Vec<_> = names
++                        .iter()
++                        .filter(|l| if id == "raster.info" { Some(l.id) == selected } else { Some(l.name.as_str()) == name })
++                        .collect();
++                    if layers.len() != 1 {
++                        issues.push("未找到唯一已加载栅格，瓦片/数据立方体不是分析栅格".into());
++                    } else if let Some(band) = params.get("band") {
++                        let count = layers[0].raster.as_ref().unwrap().data.as_ref().unwrap().bands.len();
++                        if !band.as_u64().is_some_and(|b| b > 0 && b <= count as u64) {
++                            issues.push(format!("band 必须在 1..={count}"));
++                        }
++                    }
++                }
++                if id == "raster.function" && params.get("function").and_then(Value::as_str).is_none() {
++                    issues.push("缺少 function 名称".into());
++                }
++                complete_inputs = id == "raster.info";
++            } else if names.is_empty() {
++                issues.push("当前地图没有已加载的栅格输入".into());
++            }
++            checked.push("实际栅格数据与名称；明确提供时检查波段范围".into());
++            if id == "raster.function" {
++                remaining.push("地形运算需核对 DEM 含义、高程单位、CRS、zFactor、NoData 与函数参数".into());
++            }
++        }
++        if id == "info.project" || id == "cube.catalog" {
++            complete_inputs = true;
++        }
++        if id == "raster.addDem" {
++            if let Some(params) = params {
++                if let Err(e) = super::dem::request(params) {
++                    issues.push(e);
++                }
++            }
++        }
++        if id == "topology.validate" {
++            remaining.push("需读取已配置拓扑规则、图层和阈值；未执行拓扑检查".into());
++        }
++    }
++    let execution = if kind == "tool" {
++        json!({"command":"gp.run","params":params.map(|v|json!({"tool":id,"params":v}))})
++    } else {
++        json!({"command":id,"params":params})
++    };
++    let permission =
++        crate::policy::harness::assessment(s, execution["command"].as_str().unwrap(), execution.get("params").filter(|v| !v.is_null()));
++    let permission_status = permission["status"].as_str().unwrap_or("unknown");
++    let inputs = if !issues.is_empty() {
++        "blocked"
++    } else if complete_inputs && params.is_some() {
++        "satisfied"
++    } else {
++        "unknown"
++    };
++    let status = if runtime == "blocked" || inputs == "blocked" || permission_status == "blocked" {
++        "blocked"
++    } else if permission_status == "approval_required" {
++        "approval_required"
++    } else if runtime == "available" && inputs == "satisfied" && permission_status == "allowed" {
++        "ready_for_execution_checks"
++    } else {
++        "unknown"
++    };
++    result["schemaVersion"] = json!(2);
++    result["execution"] = execution;
++    result["assessment"] = json!({"scope":"current_project_and_harness_policy","paramsProvided":params.is_some(),"grantsPermission":false,"cached":false,
++        "runtimeReason":runtime_reason,"permission":permission,"checked":checked,"unverified":remaining,
++        "invalidatedBy":["project_change","connection_change","parameters_change"],"engineVersion":env!("CARGO_PKG_VERSION")});
++    result["readiness"] = json!({"status":status,"inputs":inputs,"missingInputs":issues,"runtime":runtime,"permission":permission_status,
++        "reason":"仅报告已检查条件；执行时重新校验、独立审批。ready_for_execution_checks 不是算法成功或科学 QA。"});
++    result["verification"] = evidence(kind, id);
++    Ok(result)
++}
++fn evidence(kind: &str, id: &str) -> Value {
++    let records = match (kind, id) {
++        ("command", "layout.inspect" | "layout.edit") => vec![
++            json!({"build":"beta.7","date":"2026-11-23","method":"daily_dsh_real_model_and_saved_snapshot","scope":"图例位移 0.25 mm、回读、自动版本与单属性差异","source":"docs/evidence/dsh-auto-version-diff.md"}),
++        ],
++        ("command", "raster.function" | "raster.info" | "raster.addDem") => vec![
++            json!({"build":"beta.10","date":"2026-11-23","method":"daily_dsh_real_model_and_independent_pixels","scope":"Copernicus DEM 导入、Horn 坡度及实际栅格统计；不覆盖全部栅格函数","source":"docs/evidence/dsh-dem-slope.md"}),
++        ],
++        ("command", "stac.collections" | "stac.search") => vec![
++            json!({"build":"beta.7","date":"2026-11-23","method":"isolated_dsh_real_model_and_network_observation","scope":"公开 STAC 查询、单次批准/拒绝；不覆盖认证目录与全部服务","source":"docs/evidence/dsh-network-approval.md"}),
++        ],
++        ("tool", "summaryStatistics" | "zonalStats" | "kriging") | ("command", "topology.validate") => vec![
++            json!({"build":"beta.5","date":"2026-11-23","method":"native_public_interface_regression","scope":"host_p2 专项样例与 host_discovery 参数/缺输入回归；不等于本次数据已执行","source":"docs/evidence/dsh-discovery-version-diff.md"}),
++            json!({"method":"deterministic_spatial_checks","scope":"具体统计/采样/输出角色/拓扑阈值与限制见记录","source":"docs/evidence/native-gis-p2-qa.md"}),
++        ],
++        _ => vec![],
++    };
++    json!({"status":if records.is_empty(){"not_recorded"}else{"historical_evidence"},"records":records,
++        "currentBuild":"not_verified_by_this_query","currentExecution":"not_run","scientificQa":"not_implied"})
++}
+diff --git a/crates/engine/src/cmd/dem.rs b/crates/engine/src/cmd/dem.rs
+new file mode 100644
+index 0000000..1383247
+--- /dev/null
++++ b/crates/engine/src/cmd/dem.rs
+@@ -0,0 +1,68 @@
++//! Approved, bounded DEM bytes prepared offline by the host; no hidden I/O here.
++use crate::{CmdResult, Session};
++use serde_json::{Value, json};
++use base64::{Engine as _, engine::general_purpose::STANDARD};
++
++pub(crate) fn request(p: &Value) -> Result<Value, String> {
++    let obj=p.as_object().ok_or("DEM 参数必须是对象")?;
++    if obj.keys().any(|k| !["urls","bbox","resolution","name"].contains(&k.as_str())) {
++        return Err("DEM 只接受 urls、bbox、resolution、name；不接受自建许可或响应".into());
++    }
++    let urls=p["urls"].as_array().filter(|a| !a.is_empty() && a.len()<=4).ok_or("DEM 需要 1–4 个实际 GeoTIFF 资产地址")?;
++    let mut actual=Vec::new();
++    for value in urls {
++        let mut address=value.as_str().ok_or("DEM 地址必须是字符串")?.to_owned();
++        for bucket in ["copernicus-dem-30m", "copernicus-dem-90m"] {
++            if let Some(key)=address.strip_prefix(&format!("s3://{bucket}/")) {
++                address=format!("https://{bucket}.s3.amazonaws.com/{key}"); break;
++            }
++        }
++        let url=url::Url::parse(&address).map_err(|_| "DEM 地址无效")?;
++        if !["https","http"].contains(&url.scheme()) || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() {
++            return Err("DEM 仅支持不携带账号的公开 HTTP(S) GeoTIFF，或公开 Copernicus S3 地址".into());
++        }
++        if url.scheme()!="https" || ![Some("copernicus-dem-30m.s3.amazonaws.com"),Some("copernicus-dem-90m.s3.amazonaws.com")].contains(&url.host_str()) || url.port().is_some() || url.query().is_some() || !url.path().ends_with(".tif") {
++            return Err("自动 DEM 下载目前仅支持公开 Copernicus 30m/90m GeoTIFF；先使用 STAC 检索实际资产".into());
++        }
++        crate::render::rustgis_tiles::address::check(&address, None)?;
++        if actual.contains(&address) { return Err("DEM 资产地址不可重复".into()); }
++        actual.push(url.to_string());
++    }
++    let b=p["bbox"].as_array().filter(|a| a.len()==4).ok_or("DEM bbox 必须为经纬度 [west,south,east,north]")?;
++    let b=b.iter().map(|v|v.as_f64().filter(|v|v.is_finite()).ok_or("bbox 必须为有限数值")).collect::<Result<Vec<_>,_>>()?;
++    if !(b[0]>=-180. && b[0]<b[2] && b[2]<=180. && b[1]>-80. && b[1]<b[3] && b[3]<84. && b[2]-b[0]<=6. && b[3]-b[1]<=6.) {
++        return Err("DEM 需要 UTM 有效纬度内且宽高不超过 6° 的非跨日期线范围".into());
++    }
++    let resolution=p["resolution"].as_f64().filter(|v|v.is_finite() && (10.0..=1000.0).contains(v)).ok_or("resolution 必须明确给出 10–1000 米")?;
++    if p.get("name").is_some() && p["name"].as_str().is_none_or(|s|s.is_empty() || s.chars().count()>100) { return Err("DEM 名称须为 1–100 字".into()); }
++    Ok(json!({"kind":"dem","urls":actual,"bbox":b,"resolution":resolution,"max_bytes":67108864,"max_total":201326592,"response_max_bytes":16777216}))
++}
++
++pub(crate) fn add(s: &mut Session, p: &Value) -> CmdResult {
++    let plan=request(p)?;
++    let (kind, bytes)=s.policy.browser_response.take().ok_or("raster.addDem 需要通过 DSH 单次审批下载并完成处理；目录命中不是 DEM 已加载")?;
++    if kind!="raster.addDem" { return Err("DEM 响应不属于本次许可".into()); }
++    let prepared:Value=serde_json::from_slice(&bytes).map_err(|_|"DEM 处理回执无效")?;
++    let meta=&prepared["metadata"];
++    if meta["requested_bbox"].as_array().map(|a|a.iter().map(Value::as_f64).collect::<Vec<_>>()) != p["bbox"].as_array().map(|a|a.iter().map(Value::as_f64).collect::<Vec<_>>()) || meta["resolution_m"].as_f64()!=p["resolution"].as_f64() || meta["elevation_unit"]!="m" {
++        return Err("DEM 处理结果与已批准的范围、分辨率或单位不符".into());
++    }
++    let sources=meta["sources"].as_array().ok_or("DEM 缺少来源记录")?;
++    let actual=sources.iter().map(|v|v["url"].clone()).collect::<Vec<_>>();
++    if json!(actual)!=plan["urls"] { return Err("DEM 响应来源与审批不符".into()); }
++    let data=STANDARD.decode(prepared["data"].as_str().ok_or("缺少 DEM GeoTIFF 字节")?).map_err(|_|"DEM 字节编码无效")?;
++    if data.len()>12*1024*1024 { return Err("DEM GeoTIFF 超过 12 MiB".into()); }
++    let r=rustgis_data::raster::read_bytes("DEM.tif",&data).map_err(|e|e.to_string())?;
++    if r.width as u64*r.height as u64>2_000_000 || r.bands.len()!=1 || !r.georeferenced { return Err("DEM 栅格类型、地理参考或像元预算无效".into()); }
++    let expected_epsg=(if p["bbox"][1].as_f64().unwrap()>=0. {32600} else {32700}) + (((p["bbox"][0].as_f64().unwrap()+p["bbox"][2].as_f64().unwrap())/2.+180.)/6.).floor() as u16+1;
++    let cell=p["resolution"].as_f64().unwrap();
++    if r.crs.label()!=format!("EPSG:{expected_epsg}") || (r.transform.pixel_width-cell).abs()>1e-8 || (r.transform.pixel_height+cell).abs()>1e-8 {
++        return Err("DEM 实际坐标系或像元大小与请求不符".into());
++    }
++    let name=p["name"].as_str().unwrap_or("DEM");
++    let layer=rustgis_map::RasterLayer::from_bytes(r,format!("{name}.tif"),data);
++    let mut result=super::raster::add_raster_after(s,name,layer,Some(false))?;
++    result["dem"]=meta.clone();
++    result["ready_for_slope"]=json!(true);
++    Ok(result)
++}
+diff --git a/crates/engine/src/cmd/evidence.rs b/crates/engine/src/cmd/evidence.rs
+index 82ef31a..75d9dcb 100644
+--- a/crates/engine/src/cmd/evidence.rs
++++ b/crates/engine/src/cmd/evidence.rs
+@@ -10,7 +10,7 @@ pub fn commands() -> Vec<C> {
+             .params(r#"{"query": words (Chinese or English), "limit"?: 1..40 per catalog}. Searches commands AND geoprocessing metadata, not runtime/data suitability. No hits does not prove unsupported."#),
+         C::new("analysis.describeCapability", "Describe capability / 能力详情", "Analyze › Evidence", |s,p| describe(s,p))
+             .roles(&[]).effects(crate::policy::Effects::NONE).view()
+-            .params(r#"{"kind":"command"|"tool","id":exact id}. Read registered parameter metadata; unknown prerequisites remain unknown."#),
++            .params(r#"{"kind":"command"|"tool","id":exact id}. Optional params: proposed execution parameters. Read metadata and current input/Harness policy conditions without execution or approval; unknown prerequisites remain unknown."#),
+         C::new("analysis.compareStatistics", "Compare statistics / 比较合计", "Analyze › Evidence", compare)
+             .roles(&[]).effects(crate::policy::Effects::NONE).view()
+             .params(r#"{"pairs":[{"label":string,"left":{"table":exact table name,"field":exact numeric field,"row"?:0-based (required unless one row)},"right":same}],"absoluteTolerance"?:0,"relativeTolerance"?:0}. Reads stored table values; returns equal/approximately_equal/greater/less/missing and allGreater. Never manually infer all-greater from partial results."#),
+@@ -118,7 +118,8 @@ fn describe(s: &Session, p: &Value) -> CmdResult {
+             if matches!(id,"layout.edit" | "layout.inspect") && s.project.layouts.is_empty() {
+                 missing.push("当前工程没有布局".into());
+             }
+-            json!({"id":c.id,"name":c.label,"parameterFormat":"command_help","parameters":c.params,"changesProject":c.mutates})
++            json!({"id":c.id,"name":c.label,"parameterFormat":"command_help","parameters":c.params,"changesProject":c.mutates,
++                "permission":crate::policy::harness::classification(c)})
+         },
+         "tool" => {
+             let resolved = rustgis_analysis::resolve_published(id).ok_or("tool not found in published catalog")?;
+@@ -141,7 +142,7 @@ fn describe(s: &Session, p: &Value) -> CmdResult {
+         },
+         _ => return Err("kind must be command or tool".into()),
+     };
+-    Ok(json!({"schemaVersion":1,"kind":kind,"detail":detail,"catalog":"registered",
++    super::capability::enrich(s, p, json!({"schemaVersion":1,"kind":kind,"detail":detail,"catalog":"registered",
+         "contextGate":{"scope":"current_selection_without_parameters","reason":context_gate},
+         "readiness":{"status":if missing.is_empty(){"unknown"}else{"blocked"},"inputs":if missing.is_empty(){"unknown"}else{"blocked"},"missingInputs":missing,"runtime":"unknown","permission":"unknown",
+         "reason":"目录与参数已读取；尚未按本次参数、数据与当前宿主策略完成前置检查。执行仍须通过引擎校验。"},
+diff --git a/crates/engine/src/cmd/layout.rs b/crates/engine/src/cmd/layout.rs
+index 33cca91..7d360ce 100644
+--- a/crates/engine/src/cmd/layout.rs
++++ b/crates/engine/src/cmd/layout.rs
+@@ -103,10 +103,10 @@ pub fn commands() -> Vec<C> {
+         C::new("layout.addFrame", "Map Frame", "Publish › Map Frames", add_frame).inputs(add_frame_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
+             r#"{"layout"?, "shape"?: "rectangle"|"circle"|"ellipse"|"polygon"|"lasso", "points"?: [[u, v], …] (polygon/lasso, 0..1 across the frame), "map"?: name, "x"?, "y"?, "w"?, "h"?: mm}"#,
+         ),
+-        C::new("layout.addElement", "Add Element", "Publish › Map Surrounds", add_element).inputs(element_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files)).params(
++        C::new("layout.addElement", "Add Element", "Publish › Map Surrounds", add_element).inputs(element_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
+             r##"{"layout"?, "kind": "northArrow"|"scaleBar"|"legend"|"colorbar"|"text"|"dynamicText"|"picture"|"table"|"chart"|"rectangle" (a neatline framing the page unless any of x, y, w, h is given)|"ellipse"|"circle"|"line"|"arrow"|"extentIndicator"|"grid", "frame"?: element id (default: the first map frame), "of"?: frame id (extentIndicator, which also takes "color" and "width" in points, default red and 2), "text"?, "size"?, "color"?: "#RRGGBB"|"#RRGGBBAA" (text, dynamicText, line, arrow, rectangle, ellipse, circle: its outline; extentIndicator; grid; scaleBar; refused for other kinds), "bold"?: bool (text), "italic"?: bool, "align"?: "left"|"center"|"right", "letterSpacing"?: points, -5 to 50 (text, dynamicText), "font"?: "sans"|"serif"|an installed font family's name, as labels.fonts lists them (text, dynamicText; a family not installed here is drawn in its fallback, and a serif where none is installed in the sans, with a warning; refused for other kinds), "fallback"?: "sans"|"serif" (a named font's, where it isn't installed; default its own class, else sans), "title"?: legend title (default "Legend"), "allClasses"?: bool (legend: every class, not only those the frame draws), "hideOther"?: bool (legend: leave out <all other values>), "exclude"?: [layer names] (legend: layers it leaves out though the map draws them), "columns"?: 1..3 (legend: the columns its rows are laid in; default 1), "orientation"?: "horizontal"|"vertical" (colorbar), "ticks"?: 2..21 (colorbar: labelled values, ends included), "tickSide"?: "below"|"above"|"right"|"left" (colorbar), "reverse"?: bool (colorbar: high values first), "fill"?: "#RRGGBBAA" (rectangle, ellipse, circle, northArrow; scaleBar: the alternating bar's light divisions, default white; refused for other kinds), "width"?: outline width in points (rectangle, ellipse, circle; 0 for none) or line width in points (line, grid), "radius"?: mm, 0 to 50 (rectangle: rounded corners), "dir"?: "horizontal"|"vertical"|"falling"|"rising" (line), "head"?: "none"|"end"|"start"|"both" (line; default "end" for an arrow), "angle"?: degrees anticlockwise from pointing right, centred on the page unless x or y is given (line, arrow; it sets the box and the direction, so w, h and dir are not used with it), "length"?: mm (line, arrow), "image"?: base64, "path"?: picture file, "layer"?: (table, chart; colorbar: a raster layer, default the top visible one), "field"?, "label"?, "rows"?, "step"?: degrees, or a measured grid's units (metres) (0 picks one), "type"?: "graticule" (latitudes and longitudes, default) | "measured" (eastings and northings in a projected system, as ArcGIS Pro's measured grid), "crs"?: a measured grid's coordinate system: EPSG:25832, WKT or a PROJ string ("" or none: the map's when projected, else the UTM zone at the frame's centre), "short"?: bool (a measured grid's labels as their kilometres' last two digits, 43 for 543000), "labels"?: bool, "style"?: "lines"|"ticks"|"linesAndTicks" (grid) or "classic"|"compass"|"triangle"|"star" (northArrow) or "alternating"|"stepped"|"line" (scaleBar), "tickLength"?: mm, "format"?: "decimal"|"dms", "hemisphere"?: bool (N/S/E/W rather than a sign), "edges"?: ["top","bottom","left","right"] (labelled edges), "labelOrientation"?: "horizontal"|"vertical", "off"?: bool (grid; options not given keep the grid's), "outline"?: "#RRGGBB" (northArrow, or a rectangle's, ellipse's or circle's outline instead of color; refused for other kinds), "units"?: "auto"|"kilometers"|"meters"|"miles"|"feet", "divisions"?: 1..10 (scaleBar, whose "color" is its lines, dark divisions and labels, default #222222), "x"?, "y"?, "w"?, "h"?: mm}"##,
+         ),
+-        C::new("layout.update", "Element Properties", "Publish › Element", update).inputs(update_inputs).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Files)).params(
++        C::new("layout.update", "Element Properties", "Publish › Element", update).inputs(update_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
+             r##"{"layout"?, "element": id, "x"?, "y"?, "w"?, "h"?: mm, "name"?, "visible"?, "locked"?: bool (a locked element takes no other change until unlocked; "locked": false unlocks it and may come with changes), "text"?, "size"?, "color"? (text, line, rectangle, ellipse: its outline; scaleBar: its lines, dark divisions and labels; refused for other elements), "bold"?, "italic"?, "align"?, "letterSpacing"?, "font"?: "sans"|"serif"|an installed font family's name, "fallback"?: "sans"|"serif" (text, as in layout.addElement; refused for other elements), "title"?, "allClasses"?: bool (legend), "hideOther"?: bool (legend), "exclude"?: [layer names] (legend; [] lists every layer again), "columns"?: 1..3 (legend), "orientation"?, "ticks"?, "tickSide"?, "reverse"?: (colorbar), "style"?: (northArrow, scaleBar), "fill"?, "outline"? (northArrow, rectangle, ellipse, and a scaleBar's fill; refused for other elements; for a rectangle or ellipse, color sets it when outline is not given; a scaleBar's fill is the alternating bar's light divisions), "radius"?: mm (rectangle: rounded corners), "width"?: points (rectangle, ellipse, line), "dir"?, "head"?, "angle"?, "length"? (line: turned or sized about its centre, then moved by any x or y; dir does not come with angle or length), "units"?, "divisions"? (scaleBar), "map"?, "scale"?, "center"?: [lon, lat], "bearing"?: degrees clockwise from north, "pitch"?: degrees of tilt (0 to 85), "grid"?: {grid options as in layout.addElement} | false (map frame), "extentIndicator"?: {"color"?, "width"?: points} | false (map frame: its extent indicator's style, or removes it), "layer"?: (colorbar: "" for the top visible raster), "field"?, "rows"?}"##,
+         ),
+         C::new("layout.guides", "Guides", "Publish › Page Setup", guides).inputs(object_inputs).roles(&[]).effects(crate::policy::Effects::NONE).params(
+diff --git a/crates/engine/src/cmd/layout_precision.rs b/crates/engine/src/cmd/layout_precision.rs
+index 6d2b84e..197b5d1 100644
+--- a/crates/engine/src/cmd/layout_precision.rs
++++ b/crates/engine/src/cmd/layout_precision.rs
+@@ -103,7 +103,7 @@ pub(super) fn inspect_snapshot(s: &Session, p: &Value) -> CmdResult {
+         .filter(|e| selected.is_none_or(|id| e.id == id))
+         .map(|e| json!({"element":e.id,"type":e.kind.code(),"properties":readable(e),"editable":keys(e),"outsidePage":outside(e,l)}))
+         .collect();
+-    Ok(json!({"layout":li,"name":l.name,"page":{"width":l.width,"height":l.height},
++    Ok(json!({"layout":li,"persistentId":l.persistent_id,"name":l.name,"page":{"width":l.width,"height":l.height},
+         "expected":token(s,li)?,"units":{"position":"mm","dimensions":"mm","size":"pt","widthPt":"pt","kind.width":"legacy logical pixels at 96 dpi; use printing.widthPt","scale":"denominator","center":"longitude/latitude degrees"},
+         "elements":elements,"warnings":warnings(l,&s.project.maps),
+         "qaScope":"Stored element boxes and glyph availability only; explicit legend text fitting conservatively counts all source classes; conservative scale-label space; not label collision, geographic accuracy or full publication QA."}))
+diff --git a/crates/engine/src/cmd/mod.rs b/crates/engine/src/cmd/mod.rs
+index 994f545..521b44f 100644
+--- a/crates/engine/src/cmd/mod.rs
++++ b/crates/engine/src/cmd/mod.rs
+@@ -2,11 +2,13 @@
+ 
+ pub mod arcgis;
+ pub mod catalogs;
++pub(crate) mod capability;
+ pub mod clipboard;
+ pub mod connections;
+ pub mod cube;
+ pub mod cube_catalog;
+ pub mod deeplearning;
++pub(crate) mod dem;
+ pub mod design;
+ pub mod diagram;
+ pub mod directions;
+diff --git a/crates/engine/src/cmd/raster.rs b/crates/engine/src/cmd/raster.rs
+index bf24217..dfbc9f8 100644
+--- a/crates/engine/src/cmd/raster.rs
++++ b/crates/engine/src/cmd/raster.rs
+@@ -33,6 +33,8 @@ pub(crate) fn need_raster(s: &Session) -> Option<&'static str> {
+ 
+ pub fn commands() -> Vec<C> {
+     vec![
++        C::new("raster.addDem", "Import DEM / 自动添加高程栅格", "Analyze › Raster", super::dem::add).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Network)).params(
++            r#"{"urls": [1–4 actual public DEM GeoTIFF asset URLs from stac.search; elevation must be metres], "bbox": [west,south,east,north in WGS84], "resolution": target metres (10–1000; explicit; max 2 million output pixels; 90m for a regional overview), "name"?: text}. Downloads only after one-use DSH approval; crops/mosaics/reprojects offline into one UTM raster; returns completed layer and provenance. Follow with raster.info and raster.function slope, zFactor=1. Does not add tile layers."#),
+         C::new("layer.addDataBytes", "Add Data (from file contents)", "Home › Add", add_bytes).roles(&[]).effects(crate::policy::Effects::NONE)
+             .params(r#"{"fileName": "name.tif|.tiff|.asc|.geojson|.csv|.zip|.kml|.kmz|.gpx|.parquet|.fgb|.gpkg|.mbtiles|.jp2|.j2k (JPEG 2000: desktop, through GDAL)", "data": base64, "zoom"?: bool, "layer"?: "one layer of a zip, KML or GPX by name", "name"?: text, "x"?, "y"?, "wkt"?, "crs"?, "delimiter"?, "paperSpace"?, "stream"?, "as"? (as layer.addData)}"#),
+         C::new("raster.symbology", "Symbology", "Style › Rendering", symbology).when(need_raster).roles(&[]).effects(crate::policy::Effects::NONE).params(
+diff --git a/crates/engine/src/cmd/stac.rs b/crates/engine/src/cmd/stac.rs
+index 8481224..42bd919 100644
+--- a/crates/engine/src/cmd/stac.rs
++++ b/crates/engine/src/cmd/stac.rs
+@@ -29,6 +29,9 @@ pub fn commands() -> Vec<C> {
+ }
+ 
+ fn request_api(s: &mut Session, p: &Value) -> Result<String, String> {
++    // The Harness transport is explicitly anonymous and carries the exact
++    // public response already fetched by the browser, never a saved login.
++    if s.policy.browser_response.is_some() { return stac::api(ps(p, "url")); }
+     let bound = crate::service_logins::request_params(s, p)?;
+     let api = stac::api(ps(bound.as_ref(), "url"))?;
+     crate::service_logins::request(s, ps(bound.as_ref(), "connection"), &api)
+@@ -113,24 +116,42 @@ pub(crate) fn add_collection(s: &mut Session, fc: &Value, name: &str) -> Result<
+     Ok(Some(id))
+ }
+ 
+-pub(super) fn collections(s: &mut Session, p: &Value) -> CmdResult {
+-    let api = request_api(s, p)?;
+-    #[cfg(target_arch = "wasm32")]
+-    {
+-        let _ = api;
+-        Err("in the web app, browse STAC with Home › Add › Web Data › STAC Search".into())
++/// Prepare an exact public browser request without performing any I/O.
++pub(crate) fn harness_request(s: &mut Session, command: &str, p: &Value) -> Result<Option<String>, String> {
++    if !matches!(command, "stac.collections" | "stac.search") { return Ok(None); }
++    if p.get("connection").is_some() { return Err("此浏览器查询仅支持公开 STAC 地址，不携带已保存账号；请在手动界面使用认证连接".into()); }
++    let api = stac::api(ps(p, "url"))?;
++    if !api.starts_with("https://") && !api.starts_with("http://") {
++        return Err("浏览器 STAC 查询需要公开 HTTP(S) 地址，不使用保存账号".into());
+     }
+-    #[cfg(not(target_arch = "wasm32"))]
+-    {
+-        let url = if stac::catalog::is_static(&api) {
+-            crate::render::rustgis_tiles::address::check(&api, None)?;
+-            api.clone()
+-        } else {
+-            stac::collections_url(&api)
+-        };
+-        let bytes = crate::render::rustgis_tiles::cache::download_blocking(&url)?;
+-        collections_json(&api, &bytes)
++    if command == "stac.search" && stac::catalog::is_static(&api) {
++        return Err("浏览器命令暂不递归遍历静态 STAC 目录；请提供 STAC API 地址或使用手动搜索".into());
+     }
++    let url = if command == "stac.search" { stac::search_url(&api, &search_params(s,p)?)? }
++        else if stac::catalog::is_static(&api) { api } else { stac::collections_url(&api) };
++    crate::render::rustgis_tiles::address::check(&url, None)?;
++    Ok(Some(url))
++}
++
++fn harness_bytes(s: &mut Session, url: &str) -> Result<Vec<u8>, String> {
++    if let Some((expected, bytes)) = s.policy.browser_response.take() {
++        if expected != url { return Err("响应不属于已批准的联网地址".into()); }
++        return Ok(bytes);
++    }
++    #[cfg(target_arch = "wasm32")]
++    { Err("Web STAC 命令需要通过经纬知图 DSH 的一次性联网审批执行，或使用手动 STAC 界面".into()) }
++    #[cfg(not(target_arch = "wasm32"))]
++    { crate::render::rustgis_tiles::cache::download_blocking(url) }
++}
++
++pub(super) fn collections(s: &mut Session, p: &Value) -> CmdResult {
++    let api = request_api(s, p)?;
++    let url = if stac::catalog::is_static(&api) {
++        crate::render::rustgis_tiles::address::check(&api, None)?;
++        api.clone()
++    } else { stac::collections_url(&api) };
++    let bytes = harness_bytes(s, &url)?;
++    collections_json(&api, &bytes)
+ }
+ 
+ pub(super) fn collections_json(api: &str, bytes: &[u8]) -> CmdResult {
+@@ -150,28 +171,20 @@ fn search(s: &mut Session, p: &Value) -> CmdResult {
+         return search_static(s, p, &api);
+     }
+     let url = stac::search_url(&api, &search_params(s, p)?)?;
+-    #[cfg(target_arch = "wasm32")]
+-    {
+-        let _ = (s, url);
+-        Err("in the web app, search STAC with Home › Add › Web Data › STAC Search".into())
+-    }
+-    #[cfg(not(target_arch = "wasm32"))]
++    let bytes = harness_bytes(s, &url)?;
++    let (items, next) = stac::parse_items(&bytes, &url)?;
++    let all = b(p, "properties").unwrap_or(false);
++    let mut out =
++        json!({"count": items.len(), "items": items.iter().map(|i| stac::item_json_with(i, all)).collect::<Vec<_>>(), "next": next});
++    if b(p, "footprints").unwrap_or(true)
++        && let Some(id) = add_footprints(s, &items, "STAC footprints")?
+     {
+-        let bytes = crate::render::rustgis_tiles::cache::download_blocking(&url)?;
+-        let (items, next) = stac::parse_items(&bytes, &url)?;
+-        let all = b(p, "properties").unwrap_or(false);
+-        let mut out =
+-            json!({"count": items.len(), "items": items.iter().map(|i| stac::item_json_with(i, all)).collect::<Vec<_>>(), "next": next});
+-        if b(p, "footprints").unwrap_or(true)
+-            && let Some(id) = add_footprints(s, &items, "STAC footprints")?
+-        {
+-            out["layer"] = json!(id);
+-            if let Some(e) = s.map().layer(id).map(|l| l.extent()) {
+-                s.zoom_to(&e);
+-            }
++        out["layer"] = json!(id);
++        if let Some(e) = s.map().layer(id).map(|l| l.extent()) {
++            s.zoom_to(&e);
+         }
+-        Ok(out)
+     }
++    Ok(out)
+ }
+ 
+ /// A search of a static catalog: a walk from its document, keeping the items that match.
+diff --git a/crates/engine/src/policy/dispatch.rs b/crates/engine/src/policy/dispatch.rs
+index 20ef59a..5d64380 100644
+--- a/crates/engine/src/policy/dispatch.rs
++++ b/crates/engine/src/policy/dispatch.rs
+@@ -55,6 +55,7 @@ pub(crate) struct ModelOp {
+ }
+ #[derive(Default)]
+ pub(crate) struct State {
++    pub(crate) browser_response: Option<(String, Vec<u8>)>,
+     scopes: Vec<Scope>,
+     nodes: Vec<Arc<Node>>,
+     cursor: Option<Cursor>,
+diff --git a/crates/engine/src/policy/effects.rs b/crates/engine/src/policy/effects.rs
+index c4b5a17..f7cc196 100644
+--- a/crates/engine/src/policy/effects.rs
++++ b/crates/engine/src/policy/effects.rs
+@@ -50,6 +50,9 @@ impl Effects {
+ pub(crate) const PLACE_KEYS: &[&str] = &["path", "folder", "dir", "file", "url", "uri", "source", "output", "connection", "database"];
+ /// State-dependent additions to a reviewed declaration. Effects add; they never remove authority.
+ pub(super) fn declared(spec: &CommandSpec, params: &Value) -> Effects {
++    // The description handler only inspects hypothetical parameters. It cannot dispatch
++    // them or access their paths/URLs; the eventual command retains normal effects.
++    if spec.id == "analysis.describeCapability" { return spec.effects; }
+     let mut effects = spec.effects;
+     if spec.mutates {
+         effects = effects.with(Effect::Edits);
+diff --git a/crates/engine/src/policy/harness.rs b/crates/engine/src/policy/harness.rs
+new file mode 100644
+index 0000000..2594a3a
+--- /dev/null
++++ b/crates/engine/src/policy/harness.rs
+@@ -0,0 +1,134 @@
++//! One-use Harness approvals. JSON selects a held request, never constructs authority.
++use super::{AgentAccess, Call, Effect, Effects, Outcome, Pending, Permit, Revocation, Scope};
++use crate::{CmdResult, Session};
++use serde_json::{Value, json};
++use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
++use web_time::{Duration, Instant};
++
++struct Live(AtomicBool);
++impl Revocation for Live {
++    fn allows(&self, effects: Effects) -> bool {
++        self.0.load(Ordering::SeqCst) && [Effects::NONE,
++            Effects::NONE.with(Effect::Edits), Effects::NONE.with(Effect::Network),
++            Effects::NONE.with(Effect::Edits).with(Effect::Network)].contains(&effects)
++    }
++}
++struct Held {
++    id: String, execution: String, command: String, params: Value, call: Call, scope: Scope,
++    pending: Option<Pending>, permit: Option<Permit>, live: Arc<Live>,
++    deadline: Instant, network: Option<Value>,
++}
++impl Drop for Held {
++    fn drop(&mut self) { self.live.0.store(false, Ordering::SeqCst); }
++}
++#[derive(Default)]
++pub struct Harness { held: Option<Held>, sequence: u64 }
++/// Directory metadata is a declaration, not a parameter-aware grant.
++pub fn classification(spec: &crate::CommandSpec) -> Value {
++    let effects = super::command_effects(spec, &json!({}));
++    json!({"network":effects.contains(Effect::Network),"files":effects.contains(Effect::Files),
++        "basis":"注册命令的 effects 声明；实际参数和数据来源可能增加权限，执行前由同一权限系统完整复核",
++        "network_reason":if effects.contains(Effect::Network) {"该命令声明会访问网络；需要 DSH 单次批准"} else {"该命令没有声明网络访问；如 cube.catalog 仅读取已加载或内置目录，不主动取数"},
++        "approval":"DSH allowed-once；桌面 full access 开关无效"})
++}
++/// Uses the execution policy's read-only review; never retains Pending or creates a Permit.
++pub fn assessment(s: &Session, command: &str, params: Option<&Value>) -> Value {
++    let Some(spec)=s.registry.get(command) else {return json!({"status":"unknown","reason":"命令不在当前注册表"});};
++    let declared=classification(spec);
++    let Some(params)=params else {
++        return json!({"status":if declared["files"]==true {"blocked"}else if declared["network"]==true {"approval_required"}else{"unknown"},
++            "reason":"仅按命令声明；需要拟执行参数才能复核完整策略","declaration":declared});
++    };
++    let live=Arc::new(Live(AtomicBool::new(true)));
++    let scope=Scope::agent(AgentAccess::Review,true,"jwzt-harness",Some("jwzt-harness".into()),live);
++    let (status,reason)=match s.review(&scope,&Call::command(command,params.clone())) {
++        Outcome::Allowed=>("allowed","当前命令与参数通过 Harness 权限判定；不是执行许可或参数完整性保证".to_owned()),
++        Outcome::NeedsApproval(p)=>("approval_required",p.review().why.clone()),
++        Outcome::Refused(r)=>("blocked",r.split(". This caller needs approval").next().unwrap_or(&r).to_owned()),
++    };
++    json!({"status":status,"reason":reason,"declaration":declared,"approvalCreated":false})
++}
++impl Harness {
++    pub fn cancel(&mut self) { self.held = None; }
++
++    pub fn run(&mut self, s: &mut Session, p: &Value) -> CmdResult {
++        let cmd = p["command"].as_str().ok_or("Missing command")?;
++        let params = p.get("params").cloned().unwrap_or(json!({}));
++        let execution = p["execution_id"].as_str().unwrap_or("harness");
++        if let Some(id) = p["approval"].as_str() {
++            let mut h = self.held.take().ok_or("审批已失效或已使用；不会重放，请重新请求")?;
++            if id != h.id || execution != h.execution || cmd != h.command || params != h.params {
++                return Err("审批与命令或参数不匹配；结果未提交".into());
++            }
++            if Instant::now() > h.deadline {
++                return Err(if h.permit.is_some() {"联网已获批准，但结果交付许可已过期；可能已经下载，结果未导入"}
++                    else {"等待审批已过期；联网未执行"}.into());
++            }
++            if p["stage"] == "authorize" {
++                let pending = h.pending.take().ok_or("审批已消费，不能重复批准")?;
++                let permit = pending.allow();
++                s.check_harness_permit(&h.scope, &permit, &h.call)?;
++                if let Some(network) = &h.network {
++                    let mut descriptor=network.clone(); descriptor["request_id"]=json!(h.id);
++                    if network["kind"]=="dem" { h.deadline=Instant::now()+Duration::from_secs(1260); descriptor["execution_timeout_ms"]=json!(1260000); }
++                    let result = json!({"harness_network":descriptor});
++                    h.permit = Some(permit);
++                    self.held = Some(h);
++                    return Ok(result);
++                }
++                let result = s.run_permitted(h.scope.clone(), permit, &h.call)?;
++                if result["pending"] == true {
++                    return Err("该命令启动了异步资产下载，Harness 尚不能确认其完成；本次候选不会保存。请通过工作台手动导入后检查图层，不要把排队当作 DEM 已载入。".into());
++                }
++                return Ok(result);
++            }
++            if p["stage"] != "complete" { return Err("无效的审批阶段".into()); }
++            let permit = h.permit.take().ok_or("尚未获得本次联网许可")?;
++            let network = h.network.as_ref().ok_or("本次操作没有外部响应")?;
++            let dem=network["kind"]=="dem";
++            let url=if dem { "raster.addDem" } else { network["url"].as_str().ok_or("缺少已批准地址")? };
++            let body = p["response"].as_str().ok_or("缺少联网响应")?;
++            if body.len() > if dem {16*1024*1024} else {4*1024*1024} { return Err("联网响应超过预算".into()); }
++            s.policy.browser_response = Some((url.to_owned(), body.as_bytes().to_vec()));
++            let result = s.run_permitted(h.scope.clone(), permit, &h.call);
++            s.policy.browser_response = None;
++            return result;
++        }
++        let live = Arc::new(Live(AtomicBool::new(true)));
++        let actor = "jwzt-harness";
++        let scope = Scope::agent(AgentAccess::Review, true, actor, Some(actor.into()), live.clone());
++        let call = Call::command(cmd, params.clone()).with_request(execution);
++        match s.review(&scope, &call) {
++            Outcome::Allowed => s.run_scoped(scope, &call),
++            Outcome::Refused(reason) => Err(format!(
++                "经纬知图 DSH 桥接拒绝此操作：{}。这里只支持内部编辑及经 DSH 单次批准的联网；桌面 Agent/full access 开关对此桥接无效。",
++                reason.split(". This caller needs approval").next().unwrap_or(&reason))),
++            Outcome::NeedsApproval(pending) => {
++                // Browser query transport is separate from permission. Do not ask
++                // users to approve a known unsupported platform operation.
++                if matches!(cmd, "cube.open" | "stac.addCube") {
++                    return Err("此命令会联网，但 Web 引擎尚不支持 STAC 数据立方体。请用 stac.search 查找资产；数据立方体不是可计算坡度的 DEM 栅格。此限制不是审批拒绝，桌面 full access 开关无效。".into());
++                }
++                let network = if cmd=="raster.addDem" { Some(crate::cmd::dem::request(&params)?) }
++                    else { crate::cmd::stac::harness_request(s, cmd, &params)?.map(|url|json!({"url":url,"max_bytes":4194304})) };
++                self.sequence += 1;
++                let id = format!("{}:{}", execution, self.sequence);
++                let r = pending.review();
++                let result = json!({"harness_approval":{"request_id":id,"what":r.what,"why":r.why,
++                    "steps":r.steps,"details":if cmd=="raster.addDem" {json!({"policy":r.details,"transfer":network})} else {json!(r.details)},"network":true,
++                    "scope":"仅本次精确命令及参数；不授予文件、脚本或插件权限"}});
++                self.held = Some(Held { id, execution:execution.into(), command:cmd.into(), params, call, scope, pending:Some(pending),
++                    permit:None, live, deadline:Instant::now()+Duration::from_secs(300), network });
++                Ok(result)
++            }
++        }
++    }
++}
++
++impl Session {
++    fn check_harness_permit(&self, scope: &Scope, permit: &Permit, call: &Call) -> Result<(), String> {
++        if *permit.plan != self.plan(scope, call)? { return Err("审批后工程或目标已变化；请重新请求".into()); }
++        permit.plan.decision(self, scope)?;
++        Ok(())
++    }
++}
+diff --git a/crates/engine/src/policy/mod.rs b/crates/engine/src/policy/mod.rs
+index 384f5e7..ba4e5c7 100644
+--- a/crates/engine/src/policy/mod.rs
++++ b/crates/engine/src/policy/mod.rs
+@@ -7,6 +7,7 @@ mod dispatch;
+ pub(crate) mod downloads;
+ mod effects;
+ pub mod handler;
++pub mod harness;
+ mod plan;
+ mod provenance;
+ mod scope;
+diff --git a/crates/engine/tests/host_capability_conditions.rs b/crates/engine/tests/host_capability_conditions.rs
+new file mode 100644
+index 0000000..5625fc2
+--- /dev/null
++++ b/crates/engine/tests/host_capability_conditions.rs
+@@ -0,0 +1,71 @@
++use rustgis_engine::data::{Dataset, GeometryType};
++use rustgis_engine::{Project, Session};
++use serde_json::json;
++
++#[test]
++fn conditions_are_readonly_parameter_aware_and_never_grant_permission() {
++    let mut s = Session::new(Project::new("conditions"));
++    let before = serde_json::to_value(&s.project).unwrap();
++    let r = s
++        .run(
++            "analysis.describeCapability",
++            &json!({"kind":"command","id":"stac.collections","params":{"url":"https://example.invalid/stac"}}),
++        )
++        .unwrap();
++    assert_eq!(r["readiness"]["permission"], "approval_required");
++    assert_eq!(r["execution"]["command"], "stac.collections");
++    assert_eq!(r["assessment"]["grantsPermission"], false);
++    assert!(r.get("harness_approval").is_none());
++    let r = s.run("analysis.describeCapability", &json!({"kind":"command","id":"cube.open"})).unwrap();
++    assert_eq!(r["readiness"]["runtime"], "blocked");
++    let r = s
++        .run("analysis.describeCapability", &json!({"kind":"command","id":"raster.function","params":{"layer":9,"function":"slope"}}))
++        .unwrap();
++    assert_eq!(r["readiness"]["inputs"], "blocked");
++    assert_eq!(before, serde_json::to_value(&s.project).unwrap());
++}
++#[test]
++fn geometry_candidates_and_evidence_do_not_claim_current_validation() {
++    let mut s = Session::new(Project::new("types"));
++    s.map_mut().add_dataset(Dataset::new("polygons", GeometryType::Polygon, vec![]));
++    let r = s.run("analysis.describeCapability", &json!({"kind":"tool","id":"kriging"})).unwrap();
++    assert_eq!(r["readiness"]["inputs"], "blocked", "an input without numeric fields cannot satisfy required interpolation field");
++    assert_eq!(r["verification"]["status"], "historical_evidence");
++    assert_eq!(r["verification"]["currentExecution"], "not_run");
++    assert_eq!(r["verification"]["currentBuild"], "not_verified_by_this_query");
++    assert!(!r["verification"]["records"].as_array().unwrap().is_empty());
++    let r = s.run("analysis.describeCapability", &json!({"kind":"command","id":"info.project","params":{}})).unwrap();
++    assert_eq!(r["readiness"]["permission"], "allowed");
++    assert_eq!(r["readiness"]["inputs"], "satisfied");
++    assert_eq!(r["verification"]["status"], "not_recorded");
++}
++#[test]
++fn changed_context_and_invalid_detail_parameters_are_not_cached() {
++    let mut s = Session::new(Project::new("context"));
++    let p = json!({"kind":"command","id":"layout.inspect","params":{}});
++    assert_eq!(s.run("analysis.describeCapability", &p).unwrap()["readiness"]["inputs"], "blocked");
++    s.run("layout.new", &json!({"name":"Paper","template":"blank"})).unwrap();
++    assert_eq!(s.run("analysis.describeCapability", &p).unwrap()["readiness"]["inputs"], "satisfied");
++    for params in [json!(null), json!([]), json!("bad")] {
++        assert!(s.run("analysis.describeCapability", &json!({"kind":"command","id":"info.project","params":params})).is_err());
++    }
++}
++
++#[test]
++fn harness_description_treats_proposed_urls_and_paths_as_data_not_effects() {
++    use rustgis_engine::policy::harness::Harness;
++    let mut s = Session::new(Project::new("descriptions"));
++    let mut h = Harness::default();
++    let before = serde_json::to_value(&s.project).unwrap();
++    for (id, params, status) in [
++        ("stac.collections", json!({"url":"https://example.invalid/stac"}), "approval_required"),
++        ("project.save", json!({"path":"/tmp/jwzt-must-not-be-created.rgis"}), "blocked"),
++    ] {
++        let r =
++            h.run(&mut s, &json!({"command":"analysis.describeCapability","params":{"kind":"command","id":id,"params":params}})).unwrap();
++        assert_eq!(r["readiness"]["permission"], status);
++        assert!(r.get("harness_approval").is_none());
++    }
++    assert!(h.run(&mut s, &json!({"command":"project.save","params":{"path":"/tmp/jwzt-must-not-be-created.rgis"}})).is_err());
++    assert_eq!(before, serde_json::to_value(&s.project).unwrap());
++}
+diff --git a/crates/engine/tests/host_dem_slope.rs b/crates/engine/tests/host_dem_slope.rs
+new file mode 100644
+index 0000000..d0cd15e
+--- /dev/null
++++ b/crates/engine/tests/host_dem_slope.rs
+@@ -0,0 +1,40 @@
++use rustgis_engine::{Project, Session, policy::harness::Harness};
++use rustgis_engine::data::raster::{self, Raster, GeoTransform, Crs, ColorHint};
++use serde_json::{Value, json};
++use base64::{Engine as _, engine::general_purpose::STANDARD};
++fn command() -> Value {json!({"command":"raster.addDem","execution_id":"dem-test","params":{"urls":["s3://copernicus-dem-30m/test.tif"],"bbox":[116.9,39.9,117.0,40.0],"resolution":10,"name":"DEM plane"}})}
++fn prepared() -> Value {
++    let gt=GeoTransform{origin_x:500000.,origin_y:4400000.,pixel_width:10.,pixel_height:-10.};
++    let r=Raster::new("plane",8,8,vec![(0..64).map(|i|100.+(i%8) as f32*10.).collect()],gt,Crs::Epsg(32650),Some(-9999.),ColorHint::Gray,"Float32").unwrap();
++    json!({"data":STANDARD.encode(raster::geotiff::write(&r,0).unwrap()),"metadata":{"requested_bbox":[116.9,39.9,117.0,40.0],"resolution_m":10.0,"elevation_unit":"m","sources":[{"url":"https://copernicus-dem-30m.s3.amazonaws.com/test.tif"}]}})
++}
++fn transport(h:&mut Harness,s:&mut Session) -> Value {
++    let mut p=command();let r=h.run(s,&p).unwrap();
++    assert!(r["harness_approval"]["details"].to_string().contains("copernicus-dem-30m.s3.amazonaws.com"));
++    p["approval"]=r["harness_approval"]["request_id"].clone();p["stage"]=json!("authorize");
++    let n=h.run(s,&p).unwrap();assert_eq!(n["harness_network"]["kind"],"dem");
++    assert_eq!(n["harness_network"]["execution_timeout_ms"],1260000);
++    assert!(s.map().layers.is_empty());
++    p["stage"]=json!("complete");p["response"]=json!(prepared().to_string());p
++}
++#[test]
++fn approved_dem_import_then_real_slope_and_replay_refusal() {
++    let mut h=Harness::default();let mut s=Session::new(Project::new("DEM"));
++    let p=transport(&mut h,&mut s);let r=h.run(&mut s,&p).unwrap();
++    assert_eq!(r["ready_for_slope"],true);assert_eq!(s.map().layers.len(),1);
++    assert!(h.run(&mut s,&p).is_err());
++    let original=serde_json::to_value(&s.map().layers[0]).unwrap();
++    let info=h.run(&mut s,&json!({"command":"raster.info","params":{"layer":"DEM plane"}})).unwrap();
++    assert_eq!(info["crs"],"EPSG:32650");assert_eq!(info["cellSize"],json!([10.0,10.0]));
++    h.run(&mut s,&json!({"command":"raster.function","params":{"layer":"DEM plane","function":"slope","zFactor":1,"name":"Slope degrees"}})).unwrap();
++    assert_eq!(s.map().layers.len(),2);assert_eq!(original,serde_json::to_value(s.map().layer_by_name("DEM plane").unwrap()).unwrap());
++    let raster=s.map().layer_by_name("Slope degrees").unwrap().raster.as_ref().unwrap().data.as_ref().unwrap();
++    assert!((raster.bands[0].data[27]-45.).abs()<0.001);
++}
++#[test]
++fn canceled_or_mismatched_prepared_dem_adds_no_layer() {
++    let mut h=Harness::default();let mut s=Session::new(Project::new("DEM"));
++    let p=transport(&mut h,&mut s);h.cancel();assert!(h.run(&mut s,&p).is_err());assert!(s.map().layers.is_empty());
++    let mut p=transport(&mut h,&mut s);let mut b=prepared();b["metadata"]["resolution_m"]=json!(90);p["response"]=json!(b.to_string());
++    assert!(h.run(&mut s,&p).is_err());assert!(s.map().layers.is_empty());
++}
+diff --git a/crates/engine/tests/host_network_approval.rs b/crates/engine/tests/host_network_approval.rs
+new file mode 100644
+index 0000000..9a95aa8
+--- /dev/null
++++ b/crates/engine/tests/host_network_approval.rs
+@@ -0,0 +1,67 @@
++use rustgis_engine::{Project, Session, policy::harness::Harness};
++use serde_json::{Value, json};
++
++fn request() -> Value { json!({"command":"stac.collections","params":{"url":"https://earth-search.aws.element84.com/v1"},"execution_id":"test-execution"}) }
++fn approve(h: &mut Harness, s: &mut Session, mut p: Value) -> Value {
++    let r=h.run(s,&p).unwrap();
++    assert_eq!(r["harness_approval"]["network"],true);
++    assert!(r["harness_approval"]["why"].as_str().unwrap().contains("internet"));
++    p["approval"]=r["harness_approval"]["request_id"].clone();p["stage"]=json!("authorize");
++    let transport=h.run(s,&p).unwrap();
++    assert!(transport["harness_network"]["url"].as_str().unwrap().ends_with("/collections"));
++    p["stage"]=json!("complete");
++    p["response"]=json!(r#"{"collections":[{"id":"synthetic-dem","title":"Synthetic DEM"}]}"#);
++    p
++}
++#[test]
++fn local_catalog_and_single_use_network_response() {
++    let mut s=Session::new(Project::new("network"));let mut h=Harness::default();
++    let before=serde_json::to_value(&s.project).unwrap();
++    let local=h.run(&mut s,&json!({"command":"cube.catalog","params":{}})).unwrap();
++    assert!(local["count"].as_u64().unwrap()>0);assert!(local.get("harness_approval").is_none());
++    let p=approve(&mut h,&mut s,request());
++    assert_eq!(before,serde_json::to_value(&s.project).unwrap());
++    let result=h.run(&mut s,&p).unwrap();assert_eq!(result["collections"][0]["id"],"synthetic-dem");
++    assert!(h.run(&mut s,&p).is_err());
++    assert_eq!(before,serde_json::to_value(&s.project).unwrap());
++}
++#[test]
++fn cancellation_and_changed_parameters_never_consume_another_grant() {
++    let mut s=Session::new(Project::new("cancel"));let mut h=Harness::default();
++    let p=approve(&mut h,&mut s,request());h.cancel();assert!(h.run(&mut s,&p).is_err());
++    let mut p=approve(&mut h,&mut s,request());p["params"]["url"]=json!("https://example.invalid/stac");
++    assert!(h.run(&mut s,&p).unwrap_err().contains("参数"));
++    assert!(h.run(&mut s,&p).is_err());
++    let mut p=approve(&mut h,&mut s,request());p["execution_id"]=json!("different-execution");
++    assert!(h.run(&mut s,&p).is_err());
++}
++#[test]
++fn network_does_not_grant_files_scripts_or_project_replacement() {
++    let mut s=Session::new(Project::new("boundary"));let mut h=Harness::default();
++    for (command,params) in [("project.save",json!({"path":"/tmp/never-created.rgis"})),
++        ("script.run",json!({"script":"info.project"})),("project.new",json!({}))] {
++        let r=h.run(&mut s,&json!({"command":command,"params":params}));
++        assert!(r.is_err(),"{command}: {r:?}");
++        assert!(r.unwrap_err().contains("full access 开关对此桥接无效"));
++    }
++}
++#[test]
++fn changed_project_invalidates_approved_transport() {
++    let mut s=Session::new(Project::new("generation"));let mut h=Harness::default();
++    let p=approve(&mut h,&mut s,request());
++    s.run("project.new",&json!({"name":"replaced"})).unwrap();
++    assert!(h.run(&mut s,&p).is_err());
++}
++#[test]
++fn network_classification_and_search_response_are_explicit() {
++    let mut s=Session::new(Project::new("search"));let mut h=Harness::default();
++    for (id,network) in [("cube.catalog",false),("cube.open",true),("stac.collections",true),("stac.search",true)] {
++        let d=s.run("analysis.describeCapability",&json!({"kind":"command","id":id})).unwrap();
++        assert_eq!(d["detail"]["permission"]["network"],network);
++    }
++    let mut p=json!({"command":"stac.search","params":{"url":"https://earth-search.aws.element84.com/v1","bbox":[116,40,117,41],"limit":1,"footprints":false},"execution_id":"search"});
++    let r=h.run(&mut s,&p).unwrap();p["approval"]=r["harness_approval"]["request_id"].clone();p["stage"]=json!("authorize");
++    assert!(h.run(&mut s,&p).unwrap()["harness_network"]["url"].as_str().unwrap().contains("/search?"));
++    p["stage"]=json!("complete");p["response"]=json!(r#"{"type":"FeatureCollection","features":[],"links":[]}"#);
++    assert_eq!(h.run(&mut s,&p).unwrap()["count"],0);
++}
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index 5f0bbbe..212b2d6 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -1085,6 +1085,8 @@ pub struct RustGisApp {
+     pub host_assistant_open: bool,
+     pub host_assistant_focus: bool,
+     pub host_assistant_html: bool,
++    pub host_harness: bool,
++    pub host_export_request: Option<Value>,
+     pub host_assistant_width: f32,
+     /// Autosave's interval, its last copy, and the copy an earlier run left (#873).
+     pub(crate) autosave: autosave::AutosaveState,
+@@ -1311,6 +1313,8 @@ impl RustGisApp {
+             host_assistant_open: false,
+             host_assistant_focus: false,
+             host_assistant_html: false,
++            host_harness: false,
++            host_export_request: None,
+             host_assistant_width: 440.0,
+             #[cfg(not(target_arch = "wasm32"))]
+             relay: None,
+@@ -2338,6 +2342,17 @@ impl RustGisApp {
+ 
+     /// Runs a command by id: `ui.*` here, everything else in the engine.
+     pub fn run(&mut self, id: &str, params: Value) -> Result<Value, String> {
++        // Native Publish and the shared workbench use one versioned Host export.
++        // Only the Host's rendering RPC carries the re-entry marker.
++        if self.host_harness && matches!(id, "ui.exportLayout" | "ui.printLayout" | "ui.exportMap")
++            && params["_host_versioned"].as_bool() != Some(true) {
++            if self.host_export_request.is_some() { return Err("An export is already queued".into()); }
++            let target = if id == "ui.exportMap" { "map" } else { "layout" };
++            let format = if target == "map" { "png" } else if id == "ui.printLayout" { "pdf" }
++                else { params["format"].as_str().unwrap_or("pdf") };
++            self.host_export_request = Some(json!({"target":target, "format":format, "dpi":params["dpi"]}));
++            return Ok(json!({"queued":"host-versioned-export"}));
++        }
+         self.run_with_prepared(id, params, AppDispatch::Direct)
+     }
+ 

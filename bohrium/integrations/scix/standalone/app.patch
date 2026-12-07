@@ -1,0 +1,447 @@
+--- a/site/app.js
++++ b/site/app.js
+@@ -1,3 +1,5 @@
++import { openDraft } from './recovery-draft.js'
++import { describeNetwork } from './network-approval.js'
+ const $ = id => document.getElementById(id), frame = $('engine'), cover = $('cover')
+ const clientId = crypto.randomUUID(), pending = new Map(), seen = new Set()
+ let sessionId, project, ready = false, initializing = false, bound = false, busy = false, blocked = false, dirty = false, dirtyEpoch = 0, lastText = '', currentJob = null, exportSlot = null, polling = false
+@@ -5,8 +7,8 @@
+ function lock(message) { cover.hidden = !message; cover.textContent = message || ''; for (const b of document.querySelectorAll('nav button')) b.disabled = !!message && !['help', 'backup', 'skills'].includes(b.id) }
+ const post = data => frame.contentWindow?.postMessage(data, location.origin)
+ async function api(action, data = {}) {
+-  const response = await fetch('/jwzt-local/control/' + action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, clientId, ...data }) })
+-  const value = await response.json(); if (!response.ok) throw Error(value.error || `本地连接 ${response.status}`); return value
++  const response = await fetch('../control/' + action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, clientId, ...data }) })
++  const value = await response.json(); if (!response.ok) throw Object.assign(Error(value.error || `本地连接 ${response.status}`),{needsBackup:value.needsBackup}); return value
+ }
+ function rpc(command, params = {}, ms = 90000) {
+   const id = crypto.randomUUID()
+@@ -23,30 +25,135 @@
+   $('detail-title').textContent = title; $('detail-body').replaceChildren()
+   const pre = document.createElement('pre'); pre.textContent = typeof text === 'string' ? text : JSON.stringify(text, null, 2); $('detail-body').append(pre); $('detail').showModal()
+ }
++let drafts, hasDraft = false, manualCandidate = false
++function keepDraft() {
++  if (!ready || !dirty || !drafts || manualCandidate || currentJob?.mutating) return
++  const text = frame.contentWindow.jwztCaptureDraft()
++  if (text === lastText && !hasDraft) return
++  hasDraft = true
++  return drafts.onClose(project,text)
++}
++async function recoverDraft() {
++  const pending = []
++  for (const copy of await drafts.read(project, async hash => (await api('draft-base',{hash})).text)) {
++    if (copy.text === project.text) await drafts.clear(copy.writer,copy.time)
++    else pending.push(copy)
++  }
++  if (!pending.length) return
++  const [copy] = pending
++  if (pending.length > 1 || copy.base !== project.hash) {
++    blocked = true
++    const missing = pending.some(item=>item.unavailable)
++    lock(missing ? '上次关闭时有草稿尚未写完。可重新检查，或先打开已保存工程。' : '发现尚未合并的本机编辑。请先下载每份草稿，再打开已保存的工程。')
++    if (missing) {
++      const retry = document.createElement('button')
++      retry.textContent = '重新检查草稿'; retry.onclick = () => location.reload()
++      cover.append(retry)
++    }
++    const remaining = new Set(pending.filter(item=>!item.unavailable))
++    const proceed = document.createElement('button')
++    proceed.disabled = remaining.size !== 0; proceed.textContent = '使用已保存版本'
++    for (const item of remaining) {
++      const backup = document.createElement('button')
++      backup.textContent = '下载草稿 ' + (pending.indexOf(item) + 1)
++      backup.onclick = () => {
++        download(item.text, '经纬知图-待恢复-'+item.writer+'.rgis','application/json')
++        remaining.delete(item); proceed.disabled = remaining.size !== 0
++      }
++      cover.append(backup)
++    }
++    proceed.onclick = async () => {
++      for (const item of pending) {
++        if (item.unavailable) drafts.dismiss(item.writer,item.time)
++        else await drafts.clear(item.writer,item.time)
++      }
++      blocked = false; ready = true; lock(null)
++    }
++    cover.append(proceed)
++    return
++  }
++  await rpc('ui.hostRestore',{text:copy.text})
++  const saved = await api('save',{revision:project.revision,text:copy.text})
++  project = {...project,...saved,text:copy.text}
++  lastText = (await rpc('ui.hostSnapshot')).text
++  await drafts.clear(copy.writer,copy.time)
++  status('已恢复最后一次编辑 · 修订 '+project.revision)
++}
+ async function flush(name) {
+   const epoch = dirtyEpoch, snap = await rpc('ui.hostSnapshot')
+   if (snap.text !== lastText) {
+-    const saved = await api('save', { revision: project.revision, text: snap.text, name })
++    let saved
++    try { saved = await api('save', { revision: project.revision, text: snap.text, name }) }
++    catch (error) {
++      dirty = true
++      if (drafts) { hasDraft = true; await drafts.write({base:project.hash, text:snap.text}) }
++      throw error
++    }
+     project = { ...project, ...saved, text: snap.text }; lastText = snap.text
+   }
++  if (hasDraft) { await drafts.clear(); hasDraft = false }
+   dirty = dirtyEpoch !== epoch
++  if (!dirty) confirmedDirty = false
+   status(`已保存到本机 · 修订 ${project.revision}${snap.warnings?.length ? ' · ' + snap.warnings.join('；') : ''}`)
++}
++let migration
++async function migrate(text, sourceHash) {
++  // Round-trip through the real renderer before publishing a first revision.
++  if (text === null) await rpc('ui.hostNewProject',{name:'本机工程'})
++  else await rpc('ui.hostRestore',{text})
++  const restored = (await rpc('ui.hostSnapshot')).text
++  project = await api('initialize-local',{text:restored,sourceHash})
++  lastText = restored; migration = null; ready = true
++  status('已从本机打开 · 修订 ' + project.revision); lock(null)
++}
++function chooseBackup(message) {
++  lock(message || '旧工程留在原服务，请选择工程备份或创建新的本机工程。')
++  const choose = document.createElement('input')
++  choose.type = 'file'; choose.accept = '.rgis,.json'; choose.setAttribute('aria-label','选择工程备份')
++  const start = document.createElement('button'); start.textContent='创建新的本机工程'
++  async function submit(file) {
++    choose.disabled = start.disabled = true
++    try {
++      if (file && file.size > 256*1024*1024) throw Error('请选择 256 MiB 以内的工程备份')
++      await migrate(file ? await file.text() : null)
++    } catch (e) { status(e.message,true); choose.disabled = start.disabled = false; choose.value='' }
++  }
++  choose.onchange = () => { if (choose.files[0]) void submit(choose.files[0]) }
++  start.onclick = () => void submit(null)
++  cover.append(choose,start)
+ }
+ async function initialize() {
+   if (initializing || !bound) return; initializing = true
+   try {
+-    if (project.text) await rpc('ui.hostRestore', { text: project.text })
+-    else await rpc('ui.hostNewProject', { name: '本地绘图体验' })
+-    lastText = project.text || ''; await flush(); ready = true; lock(null)
++    if (migration) {
++      if (migration.text) {
++        try { await migrate(migration.text,migration.sha256); return }
++        catch (e) { chooseBackup('旧备份未能恢复：'+e.message); return }
++      }
++      chooseBackup(migration.error); return
++    }
++    if (project.text) {
++      await rpc('ui.hostRestore', { text: project.text })
++      // The engine rebuilds transient view state on restore. Keep the saved bytes
++      // as the revision baseline, and compare future edits to the restored view.
++      lastText = (await rpc('ui.hostSnapshot')).text
++      status('已从本机打开 · 修订 ' + project.revision)
++    } else {
++      await rpc('ui.hostNewProject', { name: '本机工程' })
++      await flush()
++    }
++    await recoverDraft()
++    if (!blocked) { ready = true; lock(null) }
+   } catch (e) { blocked = true; lock('工程未恢复，请保留页面与本地数据；' + e.message); status(e.message, true) }
+ }
+ async function connect(id) {
+   if (sessionId) return
+   sessionId = id
+   try {
+-    const binding = await api('bind'); bound = true; project = binding.project
+-    frame.src = '/jwzt-local/engine/?agent-host&harness-host&lang=zh&workspace=' + binding.key
+-  } catch (e) { sessionId = null; status(e.message, true); setTimeout(() => connect(id), 5000) }
++    const binding = await api('bind'); bound = true; project = binding.project; migration = binding.migration
++    drafts = await openDraft(clientId)
++    frame.src = '../engine/?embed&agent-host&harness-host&lang=zh&workspace=' + binding.key
++  } catch (e) { sessionId = null; status(e.message,true); setTimeout(() => connect(id),5000) }
+ }
+ async function boundedFetch(url, limit, signal) {
+   const parsed = new URL(url); if (parsed.protocol !== 'https:') throw Error('仅支持 HTTPS 数据服务')
+@@ -63,7 +170,7 @@
+   try {
+     let result = await rpc('ui.hostHarnessCommand', input)
+     if (!result?.harness_approval) return result
+-    status('等待 DSH 允许一次；尚未联网')
++    status('正在等待玻尔科学空间当前对话审批，本次请求尚未联网')
+     const grant = await api('approval', { executionId: job.id, review: result.harness_approval })
+     if (job.abort.signal.aborted || !grant.allowed || grant.request_id !== result.harness_approval.request_id) throw Error('未取得匹配的批准，未联网')
+     result = await rpc('ui.hostHarnessCommand', { ...input, approval: grant.request_id, stage: 'authorize' })
+@@ -80,23 +187,35 @@
+   const id = crypto.randomUUID(); let timer
+   const bytes = new Promise((resolve, reject) => { timer = setTimeout(() => reject(Error('等待导出文件超时')), 90000); exportSlot = { id, resolve, reject } })
+   bytes.catch(() => {})
+-  post({ nativeGIS: 'prepare-export', id, format: op.format })
+-  try {
++  let layoutFile
++  const original=(await rpc('ui.hostSnapshot')).text
++  try {
++    if (op.target === 'layout') {
++      const snapshot = JSON.parse(original)
++      const layout = snapshot.layouts?.[snapshot._host_view?.layout]
++      if (!layout?.name) throw Error('请先打开要导出的布局')
++      const mime = {png:'image/png',pdf:'application/pdf',svg:'image/svg+xml'}[op.format]
++      layoutFile = frame.contentWindow.jwztBeginLayoutFile(layout.name+'.'+op.format,mime)
++    } else post({ nativeGIS: 'prepare-export', id, format: op.format })
+     await rpc(op.target === 'map' ? 'ui.exportMap' : 'ui.exportLayout', { format: op.format, _host_versioned: true, ...(op.target === 'layout' ? { dpi: op.dpi || 300 } : {}) })
+-    const data = new Uint8Array(await bytes); if (data.length > 33554432) throw Error('图稿超过 32 MiB')
++    const data = new Uint8Array(layoutFile ? await layoutFile.finish().arrayBuffer() : await bytes); if (data.length > 33554432) throw Error('图稿超过 32 MiB')
++    if ((await rpc('ui.hostSnapshot')).text !== original) throw Error('导出期间工程已变化，请核对当前修订')
+     let binary = ''; for (let i = 0; i < data.length; i += 16384) binary += String.fromCharCode(...data.subarray(i, i + 16384))
+-    const asset = await api(executionId ? 'export' : 'manual-export', { executionId, format: op.format, data: btoa(binary) })
+-    asset.url = '/jwzt-local/export/' + asset.filename + '?session=' + encodeURIComponent(sessionId)
++    const asset = await api(executionId ? 'export' : 'manual-export', { executionId, format: op.format, revision: project.revision, data: btoa(binary) })
++    asset.url = new URL('../export/' + asset.filename,location.href).pathname
+     $('download').href = asset.url; $('download').hidden = false
+     return asset
+-  } finally { clearTimeout(timer); exportSlot = null; post({ nativeGIS: 'cancel-export', id }) }
++  } finally { layoutFile?.close(); clearTimeout(timer); exportSlot = null; post({ nativeGIS: 'cancel-export', id }) }
+ }
+ async function run(job) {
+   if (seen.has(job.id)) return
+   seen.add(job.id); busy = true; currentJob = { ...job, abort: new AbortController() }; job = currentJob
+-  lock('DSH 正在操作工程…'); status('正在准备执行 ' + job.operation.kind)
+-  try {
+-    await flush()
++  const observing = ['inspect','discover','describe','diff','versions'].includes(job.operation.kind)
++  job.observing = observing
++  if (!observing) lock('玻尔科学空间正在操作工程…')
++  status('正在' + (observing ? '查询 ' : '执行 ') + job.operation.kind)
++  try {
++    if (!observing || dirty) await flush()
+     let modifying = false
+     const op = job.operation
+     if (op.kind === 'command') {
+@@ -107,13 +226,15 @@
+     if (job.abort.signal.aborted) throw Error('执行已取消')
+     const started = await api('start', { executionId: job.id, revision: project.revision, modifying })
+     if (started.status !== 'running') throw Error('调用已有结果，不重复执行')
++    job.started = true
++    job.mutating = modifying
+     let value
+     if (op.kind === 'inspect') {
+       value = await rpc('ui.hostWorkbench')
+-      const saved = JSON.parse((await rpc('ui.hostSnapshot')).text)
++      savedDetails()
+       for (const map of value.maps || []) for (const layer of map.layers || []) {
+-        const source = saved.maps?.[map.index]?.layers?.find(l => l.id === layer.id)
+-        if (source?.raster) layer.raster_style = source.raster.style
++        const styles = rasterStyles?.[map.index]
++        if (styles?.has(layer.id)) layer.raster_style = styles.get(layer.id)
+       }
+     }
+     else if (op.kind === 'discover') {
+@@ -129,53 +250,97 @@
+     else if (op.kind === 'export') value = await exportFigure(op, job.id)
+     else throw Error('未知本地工具')
+     if (job.abort.signal.aborted) throw Error('执行已取消，候选不提交')
++    if (op.kind==='describe' || op.kind==='discover') describeNetwork(value,started.hostApproval)
++    if (observing) {
++      const receipt = await api('observe', {executionId:job.id, observed:{operation:op.kind, value, warnings:[], pending_edits:dirty}})
++      if (receipt.status !== 'succeeded') throw Error(receipt.error || '查询未完成')
++      status('查询完成 · 已保存修订 ' + receipt.result.project_revision)
++      return
++    }
+     const snap = await rpc('ui.hostSnapshot')
+-    const receipt = await api('commit', { executionId: job.id, text: snap.text, observed: { operation: op.kind, value, warnings: snap.warnings } })
++    if (op.kind==='export' && snap.text !== lastText) throw Error('导出期间工程已变化，结果未提交')
++    const savedText = modifying ? snap.text : project.text
++    const receipt = await api('commit', { executionId: job.id, text: savedText, observed: { operation: op.kind, value, warnings: snap.warnings } })
+     if (receipt.status !== 'succeeded') throw Error(receipt.error || '没有成功提交')
+-    project.revision = receipt.result.project_revision; lastText = snap.text; dirty = false
+-    status(`DSH 操作已保存到本机 · 修订 ${project.revision}`)
++    project.hash = receipt.result.sha256; project.text = savedText; project.revision = receipt.result.project_revision; lastText = snap.text; dirty = false
++    status(`玻尔科学空间操作已保存到本机 · 修订 ${project.revision}`)
+   } catch (e) {
+     try {
+       await rpc('ui.hostHarnessCancel').catch(() => {})
+       const receipt = await api('fail', { executionId: job.id, error: e.message })
++      if (!job.started || observing) {
++        status(receipt.status === 'succeeded' ? '已核对：查询完成' : '操作未完成，保留当前编辑 · ' + e.message,receipt.status !== 'succeeded')
++        return
++      }
+       const saved = await api('load'); if (saved.text) await rpc('ui.hostRestore', { text: saved.text })
+       project = saved; lastText = (await rpc('ui.hostSnapshot')).text; dirty = false
+       status(receipt.status === 'succeeded' ? '已核对：操作已保存' : `操作未提交，已恢复保存工程 · ${e.message}`, receipt.status !== 'succeeded')
+     } catch (recovery) { blocked = true; lock('结果待核对，请保留页面并下载工程备份。' + recovery.message); status(recovery.message, true) }
+-  } finally { busy = false; currentJob = null; if (!blocked) lock(null) }
++  } finally { busy = false; currentJob = null; if (!blocked && !observing) lock(null) }
+ }
+ async function tick() {
+   if (!bound || polling) return; polling = true
+   try {
+     const { job } = await api('poll')
+     if (job?.canceled && currentJob?.id === job.id) { currentJob.abort.abort(); void rpc('ui.hostHarnessCancel').catch(() => {}) }
+-    if (job && !busy && ready && !blocked) void run(job)
++    if (job && !busy && !autoSave && ready && !blocked) void run(job)
+   } catch (e) { status(e.message, true) }
+   finally { polling = false }
+ }
+ async function manual(work) {
+   if (!ready || busy || blocked) throw Error('工作台尚未就绪或已有操作')
+   busy = true; lock('正在处理本地工程…')
+-  try { return await work() } finally { busy = false; if (!blocked) lock(null) }
++  try { await autoSave; return await work() } finally { busy = false; if (!blocked) lock(null) }
+ }
+ function click(id, work) { $(id).onclick = () => Promise.resolve().then(work).catch(e => status(e.message, true)) }
+ click('save', () => manual(() => flush()))
+ click('backup', async () => { const s = await rpc('ui.hostSnapshot'); download(s.text, '经纬知图工程.rgis', 'application/json') })
+ click('import', () => $('data-file').click())
+ click('restore', () => $('project-file').click())
+-$('data-file').onchange = () => manual(async () => {
+-  for (const file of $('data-file').files) { if (file.size > 20 * 1024 * 1024) throw Error('单个导入文件上限 20 MiB'); if (/\.rgis$/i.test(file.name)) throw Error('工程备份请用“打开工程备份”'); await rpc('ui.hostImport', { name: file.name, bytes: [...new Uint8Array(await file.arrayBuffer())] }) }
+-  await flush('导入数据前'); $('data-file').value = ''
+-}).catch(e => status(e.message, true))
++$('data-file').onchange = () => {
++  const files = Array.from($('data-file').files)
++  $('data-file').value = ''
++  void manual(async () => {
++    for (const file of files) {
++      if (file.size > 20 * 1024 * 1024) throw Error('单个导入文件上限 20 MiB')
++      if (/\.rgis$/i.test(file.name)) throw Error('工程备份请用“打开工程备份”')
++    }
++    await flush()
++    const original = lastText
++    manualCandidate = true
++    try {
++      for (const file of files) await rpc('ui.hostImport', {name:file.name, bytes:[...new Uint8Array(await file.arrayBuffer())]})
++    } catch (error) { await rpc('ui.hostRestore', {text:original}); throw error }
++    finally { manualCandidate = false }
++    markDirty(true); await flush('导入数据前')
++  }).catch(e => status(e.message, true))
++}
+ $('project-file').onchange = () => manual(async () => {
+   const file = $('project-file').files[0]; if (!file) return
+   if (file.size > 256 * 1024 * 1024) throw Error('工程超过 256 MiB')
+   await flush(); const original = lastText
+-  try { await rpc('ui.hostRestore', { text: await file.text() }); await flush('打开备份前') }
++  manualCandidate = true
++  try { await rpc('ui.hostRestore', { text: await file.text() }) }
+   catch (e) { await rpc('ui.hostRestore', { text: original }); throw e }
++  finally { manualCandidate = false }
++  markDirty(true); await flush('打开备份前')
+   $('project-file').value = ''
+ }).catch(e => status(e.message, true))
+ click('export', () => manual(async () => { await flush(); await exportFigure({ target: 'map', format: 'png' }); status('地图已导出，可点击下方链接下载') }))
++click('history', () => manual(async () => {
++  const records=await api('export-history')
++  detail('本机导出记录',records.length ? '' : '尚无已保存的导出文件')
++  for (const record of records) {
++    const row=document.createElement('p'), url=new URL('../export/'+record.filename,location.href)
++    const type=record.filename.split('.').pop().toUpperCase()
++    row.append(document.createTextNode(type+' · 修订 '+record.revision+' · '+(record.bytes/1024).toFixed(0)+' KiB '))
++    const link=document.createElement('a'); link.href=url; link.textContent='下载'; row.append(link)
++    if (type==='PNG' || type==='PDF') {
++      const view=document.createElement('a'); view.href=url+'?preview=1';view.target='_blank';view.rel='noopener noreferrer';view.textContent='预览';row.append(' ',view)
++    }
++    $('detail-body').append(row)
++  }
++}))
+ click('versions', () => manual(async () => {
+   await flush(); const value = await api('versions'); detail('本地版本记录', '')
+   for (const v of [...value.versions].reverse()) {
+@@ -184,10 +349,10 @@
+   }
+   if (!value.versions.length) $('detail-body').textContent = '尚无修改前版本。修改工程时会自动保留。'
+ }))
+-click('help', () => detail('本地绘图体验说明', '1. 点击“导入数据”，选择 GeoJSON、CSV、GeoTIFF 或 Shapefile ZIP 等引擎支持格式。单个文件不超过 20 MiB。\n2. 在 DSH 对话说出绘图任务，要求使用 jwzt_local_* 工具。工作台需保持打开，可切回对话。\n3. 工程在本机自动保存，每个会话独立。退出前确认“已保存”；需要交给别人时下载工程备份和图稿。\n4. 修改前版本和差异保存在本机；不是云端同步，也不是科学精度认证。\n5. 不需要经纬知图账号、后端或 Docker。DSH 的模型账号仍由 DSH 管理。联网图层和 STAC 数据仍需网络，模型联网需 DSH 允许一次。\n6. 本地版不包含服务端 DEM 下载加工、科研配方独立像元核验、云端素材和 Skill 库。可导入本地 DEM 或影像，使用现有栅格分析与设色工具。\n7. 地图导出 PNG；布局可在 GIS 发布/布局界面或 DSH 工具中导出 PNG/PDF/SVG。\n8. 本机保存上限：工程原文 256 MiB、压缩后 32 MiB；图稿 32 MiB。不要把账号密码填入工程。'))
++click('help', () => detail('本地绘图体验说明', '1. 点击“导入数据”，选择 GeoJSON、CSV、GeoTIFF 或 Shapefile ZIP 等引擎支持格式。单个文件不超过 20 MiB。\n2. 在 玻尔 对话说出绘图任务，要求使用 jwzt_* 工具。工作台需保持打开，可切回对话。\n3. 工程在本机自动保存，每个会话独立。退出前确认“已保存”；需要交给别人时下载工程备份和图稿。\n4. 修改前版本和差异保存在本机；不是云端同步，也不是科学精度认证。\n5. 不需要经纬知图账号、后端或 Docker。玻尔 的模型账号仍由 玻尔 管理。联网图层和 STAC 数据仍需网络，模型联网需 玻尔 允许一次。\n6. 本地版不包含服务端 DEM 下载加工、科研配方独立像元核验、云端素材和 Skill 库。可导入本地 DEM 或影像，使用现有栅格分析与设色工具。\n7. 地图导出 PNG；布局可在 GIS 发布/布局界面或 玻尔 工具中导出 PNG/PDF/SVG。\n8. 本机保存上限：工程原文 256 MiB、压缩后 32 MiB；图稿 32 MiB。不要把账号密码填入工程。'))
+ click('close', () => $('detail').close())
+ click('skills', async () => {
+-  const response = await fetch('/jwzt-local/cartography-skills.json')
++  const response = await fetch('cartography-skills.json')
+   if (!response.ok) throw Error('未能读取随插件安装的制图技能')
+   const skills = await response.json()
+   detail('制图技能', '')
+@@ -229,19 +394,84 @@
+ window.addEventListener('message', event => {
+   if (event.origin !== location.origin) return
+   const data = event.data
+-  if (event.source === parent && data?.jwztLocal === 'session' && typeof data.sessionId === 'string') { void connect(data.sessionId); return }
+   if (event.source !== frame.contentWindow) return
+   if (data?.rustgis === 'ready') void initialize()
+   if (data?.rustgis === 'result') { const p = pending.get(data.id); if (p) { clearTimeout(p.timer); pending.delete(data.id); data.ok ? p.resolve(data.value) : p.reject(Error(data.error)) } }
+-  if (ready && (data?.jwztLocal === 'dirty' || ['project', 'project-changed'].includes(data?.rustgis))) { dirty = true; dirtyEpoch++ }
++  if (ready && data?.jwztLocal === 'dirty') markDirty()
++  if (ready && ['project','project-changed'].includes(data?.rustgis)) markDirty(true)
+   if (data?.nativeGIS === 'export' && exportSlot?.id === data.id) exportSlot.resolve(data.bytes)
+   if (data?.nativeGIS === 'export-error' && exportSlot?.id === data.id) exportSlot.reject(Error('导出文件读取失败'))
+   if (data?.rustgis === 'host-export') void manual(async () => { await flush(); await exportFigure(data.request) }).catch(e => status(e.message, true))
+   if (data?.rustgis === 'host-projects') $('restore').click()
+   if (data?.rustgis === 'assistant-attach') $('import').click()
+ })
++// Once hidden, give pending edits a chance to finish the normal save early.
++document.addEventListener('visibilitychange', () => {
++  if (document.hidden && dirty) scheduleSave(0)
++})
+ window.addEventListener('beforeunload', e => { if (dirty || busy) { e.preventDefault(); e.returnValue = '' } })
+-window.addEventListener('pagehide', () => { if (bound) void fetch('/jwzt-local/control/release', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, clientId }) }).catch(() => {}) })
++window.addEventListener('pagehide', event => {
++  try { keepDraft()?.catch(error => status('草稿保存失败 · '+error.message,true)) }
++  finally { if (bound && !event.persisted) void fetch('../control/release', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, clientId }) }).catch(() => {}) }
++})
++window.addEventListener('pageshow', async event => {
++  if (!event.persisted || !bound) return
++  try { await api('poll'); if (dirty) scheduleSave(0) }
++  catch { location.reload() }
++})
+ setInterval(tick, 1000)
+-setInterval(() => { if (ready && dirty && !busy && !blocked) void manual(() => flush()).catch(e => status(e.message, true)) }, 5000)
+-parent.postMessage({ jwztLocal: 'ready' }, location.origin)
++// Keep the canvas interactive while saving. Explicit actions wait for the same
++// revision to finish, and flush() keeps edits made after its snapshot dirty.
++let autoSave = null
++let saveTimer, confirmedDirty = false
++const heldPointers = new Set()
++// The engine reports changes to the project and camera. A bare click only
++// schedules a later verification for UI state outside that notification.
++function scheduleSave(delay = confirmedDirty ? 1200 : 8000) {
++  clearTimeout(saveTimer)
++  if (dirty && !blocked && !heldPointers.size) saveTimer = setTimeout(saveWhenIdle, delay)
++}
++function markDirty(confirmed = false) {
++  confirmedDirty ||= confirmed
++  dirty = true
++  dirtyEpoch++
++  scheduleSave()
++}
++async function saveWhenIdle() {
++  if (!ready || !dirty || blocked || heldPointers.size || autoSave) return
++  if (busy) { scheduleSave(); return }
++  let retryDelay
++  autoSave = flush()
++  try { await autoSave }
++  catch (error) { status(error.message, true); retryDelay = 5000 }
++  finally {
++    autoSave = null
++    scheduleSave(retryDelay)
++  }
++}
++function endPointer(event) {
++  if (heldPointers.delete(event.pointerId) && ready) markDirty()
++}
++function releasePointers() {
++  if (!heldPointers.size) return
++  heldPointers.clear()
++  if (ready) markDirty()
++}
++// A mouse drag can finish outside the embedded GIS.
++for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, endPointer, true)
++window.addEventListener('blur', releasePointers)
++frame.addEventListener('load', () => {
++  heldPointers.clear()
++  scheduleSave()
++  const win = frame.contentWindow
++  win.addEventListener('pointerdown', event => {
++    heldPointers.add(event.pointerId)
++    if (ready) markDirty()
++    clearTimeout(saveTimer)
++  }, true)
++  for (const type of ['pointerup', 'pointercancel']) win.addEventListener(type, endPointer, true)
++  win.addEventListener('pointermove', event => { if (!event.buttons) endPointer(event) }, true)
++  for (const type of ['keydown','wheel']) win.addEventListener(type, () => { if (ready) markDirty() }, {passive:true,capture:true})
++  win.addEventListener('blur', releasePointers)
++})
++void connect(location.pathname.split('/')[3])

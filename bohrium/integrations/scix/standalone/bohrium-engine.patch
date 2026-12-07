@@ -1,0 +1,197 @@
+--- a/crates/engine/src/cmd/capability.rs
++++ b/crates/engine/src/cmd/capability.rs
+@@ -25,5 +25,5 @@
+         } else {
+             runtime = "blocked";
+-            runtime_reason = "外部工具的运行器不在本 Harness 内部库执行范围";
++            runtime_reason = "外部工具的运行器不在本机内部库执行范围";
+         }
+         for spec in tool.spec().params {
+@@ -115,5 +115,5 @@
+         if matches!(id, "cube.open" | "stac.addCube") {
+             runtime = "blocked";
+-            runtime_reason = "当前 Harness 不支持 STAC 数据立方体；使用 stac.search 和 raster.addDem 获取真正栅格";
++            runtime_reason = "玻尔科学空间本机版不支持 STAC 数据立方体；可检索目录或导入已有 GeoTIFF";
+         } else if matches!(
+             id,
+@@ -130,9 +130,9 @@
+         ) {
+             runtime = "available";
+-            runtime_reason = "当前构建注册的内部命令及已接通的 Harness 执行通道";
++            runtime_reason = "当前构建注册的内部命令及已接通的 宿主执行通道";
+         }
+         if id=="layer.addData" {
+-            runtime="available";
+-            runtime_reason="DSH 单次批准后读取指定 Shapefile 及同名配套文件，在内部引擎中完整嵌入；其他文件类型未接通";
++            runtime="blocked";
++            runtime_reason="打开工程菜单导入本机文件，或在玻尔科学空间对话中选择附件并使用 jwzt_import_attachment。";
+             if let Some(params)=params { if let Err(e)=super::file_import::request(params) {issues.push(e);} }
+             remaining.push("文件存在性、坐标系和数据有效性仅在用户批准后读取并核验；未读取文件".into());
+@@ -196,4 +196,6 @@
+         }
+         if id == "raster.addDem" {
++            runtime="blocked";
++            runtime_reason="玻尔科学空间本机版不提供 DEM 下载拼接，请导入已有 GeoTIFF。";
+             if let Some(params) = params {
+                 if let Err(e) = super::dem::request(params) {
+@@ -242,15 +244,5 @@
+ fn evidence(kind: &str, id: &str) -> Value {
+     let records = match (kind, id) {
+-        ("command", "layout.inspect" | "layout.edit") => vec![
+-            json!({"build":"beta.7","date":"2026-11-23","method":"daily_dsh_real_model_and_saved_snapshot","scope":"图例位移 0.25 mm、回读、自动版本与单属性差异","source":"docs/evidence/dsh-auto-version-diff.md"}),
+-        ],
+-        ("command", "raster.function" | "raster.info" | "raster.addDem") => vec![
+-            json!({"build":"beta.10","date":"2026-11-23","method":"daily_dsh_real_model_and_independent_pixels","scope":"Copernicus DEM 导入、Horn 坡度及实际栅格统计；不覆盖全部栅格函数","source":"docs/evidence/dsh-dem-slope.md"}),
+-        ],
+-        ("command", "stac.collections" | "stac.search") => vec![
+-            json!({"build":"beta.7","date":"2026-11-23","method":"isolated_dsh_real_model_and_network_observation","scope":"公开 STAC 查询、单次批准/拒绝；不覆盖认证目录与全部服务","source":"docs/evidence/dsh-network-approval.md"}),
+-        ],
+         ("tool", "summaryStatistics" | "zonalStats" | "kriging") | ("command", "topology.validate") => vec![
+-            json!({"build":"beta.5","date":"2026-11-23","method":"native_public_interface_regression","scope":"host_p2 专项样例与 host_discovery 参数/缺输入回归；不等于本次数据已执行","source":"docs/evidence/dsh-discovery-version-diff.md"}),
+             json!({"method":"deterministic_spatial_checks","scope":"具体统计/采样/输出角色/拓扑阈值与限制见记录","source":"docs/evidence/native-gis-p2-qa.md"}),
+         ],
+--- a/crates/engine/src/cmd/dem.rs
++++ b/crates/engine/src/cmd/dem.rs
+@@ -41,5 +41,5 @@
+ pub(crate) fn add(s: &mut Session, p: &Value) -> CmdResult {
+     let plan=request(p)?;
+-    let (kind, bytes)=s.policy.browser_response.take().ok_or("raster.addDem 需要通过 DSH 单次审批下载并完成处理；目录命中不是 DEM 已加载")?;
++    let (kind, bytes)=s.policy.browser_response.take().ok_or("raster.addDem 需要通过 玻尔科学空间单次审批下载并完成处理；目录命中不是 DEM 已加载")?;
+     if kind!="raster.addDem" { return Err("DEM 响应不属于本次许可".into()); }
+     let prepared:Value=serde_json::from_slice(&bytes).map_err(|_|"DEM 处理回执无效")?;
+--- a/crates/engine/src/cmd/file_import.rs
++++ b/crates/engine/src/cmd/file_import.rs
+@@ -1,3 +1,3 @@
+-//! Exact, one-use local Shapefile transport for the DSH host. No filesystem I/O here.
++//! Exact, one-use local Shapefile transport for the 玻尔科学空间 host. No filesystem I/O here.
+ use serde_json::{Value, json};
+ use crate::{CmdResult, Session};
+--- a/crates/engine/src/cmd/raster.rs
++++ b/crates/engine/src/cmd/raster.rs
+@@ -35,5 +35,5 @@
+     vec![
+         C::new("raster.addDem", "Import DEM / 自动添加高程栅格", "Analyze › Raster", super::dem::add).roles(&[]).effects(crate::policy::Effects::NONE.with(crate::policy::Effect::Network)).params(
+-            r#"{"urls": [1–4 actual public DEM GeoTIFF asset URLs from stac.search; elevation must be metres], "bbox": [west,south,east,north in WGS84], "resolution": target metres (10–1000; explicit; max 2 million output pixels; 90m for a regional overview), "name"?: text}. Downloads only after one-use DSH approval; crops/mosaics/reprojects offline into one UTM raster; returns completed layer and provenance. Follow with raster.info and raster.function slope, zFactor=1. Does not add tile layers."#),
++            r#"{"urls": [1–4 actual public DEM GeoTIFF asset URLs from stac.search; elevation must be metres], "bbox": [west,south,east,north in WGS84], "resolution": target metres (10–1000; explicit; max 2 million output pixels; 90m for a regional overview), "name"?: text}. 玻尔科学空间本机版未提供此下载加工命令，请导入已有 GeoTIFF。"#),
+         C::new("layer.addDataBytes", "Add Data (from file contents)", "Home › Add", add_bytes).roles(&[]).effects(crate::policy::Effects::NONE)
+             .params(r#"{"fileName": "name.tif|.tiff|.asc|.geojson|.csv|.zip|.kml|.kmz|.gpx|.parquet|.fgb|.gpkg|.mbtiles|.jp2|.j2k (JPEG 2000: desktop, through GDAL)", "data": base64, "zoom"?: bool, "layer"?: "one layer of a zip, KML or GPX by name", "name"?: text, "x"?, "y"?, "wkt"?, "crs"?, "delimiter"?, "paperSpace"?, "stream"?, "as"? (as layer.addData)}"#),
+--- a/crates/engine/src/cmd/stac.rs
++++ b/crates/engine/src/cmd/stac.rs
+@@ -140,5 +140,5 @@
+     }
+     #[cfg(target_arch = "wasm32")]
+-    { Err("Web STAC 命令需要通过经纬知图 DSH 的一次性联网审批执行，或使用手动 STAC 界面".into()) }
++    { Err("Web STAC 命令需要通过玻尔科学空间经纬知图 的一次性联网审批执行，或使用手动 STAC 界面".into()) }
+     #[cfg(not(target_arch = "wasm32"))]
+     { crate::render::rustgis_tiles::cache::download_blocking(url) }
+--- a/crates/engine/src/policy/harness.rs
++++ b/crates/engine/src/policy/harness.rs
+@@ -30,6 +30,6 @@
+     json!({"network":effects.contains(Effect::Network),"files":effects.contains(Effect::Files),
+         "basis":"注册命令的 effects 声明；实际参数和数据来源可能增加权限，执行前由同一权限系统完整复核",
+-        "network_reason":if effects.contains(Effect::Network) {"该命令声明会访问网络；需要 DSH 单次批准"} else {"该命令没有声明网络访问；如 cube.catalog 仅读取已加载或内置目录，不主动取数"},
+-        "approval":"DSH allowed-once；桌面 full access 开关无效"})
++        "network_reason":if effects.contains(Effect::Network) {"该命令声明会访问网络；需要 玻尔科学空间单次批准"} else {"该命令没有声明网络访问；如 cube.catalog 仅读取已加载或内置目录，不主动取数"},
++        "approval":"命令需要联网时，由玻尔科学空间当前会话审批，仅限本次命令和参数"})
+ }
+ /// Uses the execution policy's read-only review; never retains Pending or creates a Permit.
+@@ -37,7 +37,12 @@
+     let Some(spec)=s.registry.get(command) else {return json!({"status":"unknown","reason":"命令不在当前注册表"});};
+     let declared=classification(spec);
++    if matches!(command, "layer.addData" | "raster.addDem") {
++        let reason = if command == "layer.addData" {"请从工程菜单导入本机文件，或在玻尔科学空间对话选择附件。"}
++            else {"玻尔科学空间本机版未提供 DEM 下载加工，请导入已有 GeoTIFF。"};
++        return json!({"status":"blocked","reason":reason,"declaration":declared,"approvalCreated":false});
++    }
+     let Some(params)=params else {
+         return json!({"status":if command=="layer.addData" {"approval_required"}else if declared["files"]==true {"blocked"}else if declared["network"]==true {"approval_required"}else{"unknown"},
+-            "reason":if command=="layer.addData" {"仅支持明确的本地 Shapefile 单次读取；需提供 path，批准前不检查或读取文件"}else if declared["files"]==true {"当前 Harness 未接通此文件操作；单次文件读取只支持 layer.addData 的 Shapefile"}else{"仅按命令声明；需要拟执行参数才能复核完整策略"},"declaration":declared});
++            "reason":if command=="layer.addData" {"仅支持明确的本地 Shapefile 单次读取；需提供 path，批准前不检查或读取文件"}else if declared["files"]==true {"玻尔科学空间本机版未接通此文件操作；单次文件读取只支持 layer.addData 的 Shapefile"}else{"仅按命令声明；需要拟执行参数才能复核完整策略"},"declaration":declared});
+     };
+     if command=="layer.addData" { if let Err(reason)=crate::cmd::file_import::request(params) {return json!({"status":"blocked","reason":reason,"blocked_reason":reason,"declaration":declared,"approvalCreated":false});} }
+@@ -45,5 +50,5 @@
+     let scope=Scope::agent(AgentAccess::Review,true,"jwzt-harness",Some("jwzt-harness".into()),live);
+     let (status,reason)=match s.review(&scope,&Call::command(command,params.clone())) {
+-        Outcome::Allowed=>("allowed","当前命令与参数通过 Harness 权限判定；不是执行许可或参数完整性保证".to_owned()),
++        Outcome::Allowed=>("allowed","当前命令与参数通过玻尔科学空间宿主权限判定；不是执行许可或参数完整性保证".to_owned()),
+         Outcome::NeedsApproval(p)=>("approval_required",p.review().why.clone()),
+         Outcome::Refused(r)=>("blocked",r.split(". This caller needs approval").next().unwrap_or(&r).to_owned()),
+@@ -117,5 +122,5 @@
+             Outcome::Allowed => s.run_scoped(scope, &call),
+             Outcome::Refused(reason) => Err(format!(
+-                "经纬知图 DSH 桥接拒绝此操作：{}。这里只支持内部编辑、单次批准的联网及指定 Shapefile 导入；其他文件、脚本与插件权限未开放；桌面 Agent/full access 开关对此桥接无效。",
++                "玻尔科学空间经纬知图 桥接拒绝此操作：{}。这里只支持内部编辑、单次批准的联网及指定 Shapefile 导入；其他文件、脚本与插件权限未开放；桌面 Agent/full access 开关对此桥接无效。",
+                 if reason.contains("authority was revoked") {"当前桥接未授予此命令所需的权限"} else {reason.split(". This caller needs approval").next().unwrap_or(&reason)})),
+             Outcome::NeedsApproval(pending) => {
+--- a/apps/rustgis-web/src/web.rs
++++ b/apps/rustgis-web/src/web.rs
+@@ -271,11 +271,23 @@
+             )
+             .await;
+         // Host RPC must not wait for requestAnimationFrame: hidden/occluded views
+-        // can suspend rendering while the authenticated DSH connection stays live.
++        // can suspend rendering while the authenticated 玻尔科学空间 connection stays live.
+         // Embed::listen validates source/origin and queues once; this listener drains
+         // that same queue on the JS event loop, under WebRunner's exclusive lock.
+         if result.is_ok() && flag(&query(), "harness-host") {
+             if let Some(window) = web_sys::window() {
++                // The enclosing panel can be removed before a postMessage round trip.
++                // Offer the same snapshot representation synchronously for the final draft.
++                let draft_runner = runner.clone();
++                let capture = wasm_bindgen::closure::Closure::<dyn FnMut() -> Result<String, wasm_bindgen::JsValue>>::new(move || {
++                    let mut shell = draft_runner.app_mut::<WebShell>().ok_or("GIS 引擎正忙")?;
++                    shell.app.session.project.ensure_imports_complete()?;
++                    let (text, _) = shell.app.session.peer_text(rustgis_engine::Peer::Embedder)?;
++                    Ok(checkpoint_text(&shell.app, &text)?)
++                });
++                if js_sys::Reflect::set(window.as_ref(), &"jwztCaptureDraft".into(), capture.as_ref()).is_ok() {
++                    capture.forget();
++                }
+                 runner.add_event_listener::<web_sys::MessageEvent>(window.as_ref(), "message", |_event, app_runner| {
+                     let ctx = app_runner.egui_ctx().clone();
+                     let shell = app_runner.app_mut::<WebShell>();
+@@ -329,6 +341,14 @@
+ /// The page address's fragment (`#…`), as MapLibre's map links carry a position.
+ fn hash() -> String {
+     web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
++}
++
++fn checkpoint_text(app: &RustGisApp, text: &str) -> Result<String, String> {
++    let mut project: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
++    project["_host_assistant"] = app.host_task_checkpoint()?;
++    project["_host_chats"] = app.host_chat_checkpoint()?;
++    project["_host_view"] = serde_json::json!({"layout":app.session.active_layout,"selected":app.layout.selected});
++    Ok(project.to_string())
+ }
+ 
+ /// Reads dropped files asynchronously (browsers can't read them synchronously) into the inbox,
+@@ -445,10 +465,7 @@
+                     let outcome = if flag(&query(), "agent-host") && command == "ui.hostSnapshot" {
+                         app.session.project.ensure_imports_complete().and_then(|_| {
+                             app.session.peer_text(rustgis_engine::Peer::Embedder).and_then(|(text, report)| {
+-                                let mut project: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+-                                project["_host_assistant"] = app.host_task_checkpoint()?;
+-                                project["_host_chats"] = app.host_chat_checkpoint()?;
+-                                project["_host_view"] = serde_json::json!({"layout":app.session.active_layout,"selected":app.layout.selected});
++                                let text = checkpoint_text(app, &text)?;
+                                 let mut warnings=report.notices();
+                                 for layout in &app.session.project.layouts {
+                                     for (id,w,h) in rustgis_engine::render::layout::surround_fit(layout,&app.session.project.maps) {
+@@ -458,7 +475,7 @@
+                                         warnings.push(format!("布局「{}」比例尺 {} 的文字可能过密或超出边界，请检查字号与框尺寸。",layout.name,id));
+                                     }
+                                 }
+-                                Ok(serde_json::json!({"text": project.to_string(), "warnings": warnings}))
++                                Ok(serde_json::json!({"text": text, "warnings": warnings}))
+                             })
+                         })
+                     } else if flag(&query(), "agent-host") && command == "ui.hostLayoutInspect" {
+@@ -524,7 +541,7 @@
+                         })()
+                     } else if flag(&query(), "agent-host") && command == "ui.assistant.action" {
+                         if flag(&query(), "harness-host") {
+-                            Err("Use the bound DSH conversation".into())
++                            Err("请使用当前玻尔科学空间会话".into())
+                         } else { app.run_host_assistant_action(&params, ctx) }
+                     } else if flag(&query(), "agent-host") && matches!(command.as_str(), "ui.hostToolContext" | "ui.hostToolBegin" | "ui.hostToolFinish" | "ui.hostToolResumeAuthority") {
+                         app.host_tool_rpc(&command, &params)

@@ -1,0 +1,308 @@
+[
+  {
+    "name": "research-location-map",
+    "title": "研究区主图与定位图",
+    "category": "制图",
+    "original": "Research Location Map",
+    "source": "https://github.com/jiaqihu0833/research-location-map",
+    "description": "用研究区边界、上级区划和采样点做位置图，分别核对主图和小图的范围。",
+    "steps": [
+      "从工程读取研究区、背景边界和点位的坐标系及包围盒，确认研究区名称。缺上级边界时列出缺项，不能画一个猜测的行政轮廓。",
+      "用 layout.publication 建研究区布局，再查看 layout.inspect。定位框使用主图地理范围；如果现有地图框不能单独设置范围，只交付能核对的主图。",
+      "核对地图框覆盖研究区和采样点、背景来源、比例尺单位。根据用户需要导出布局，保留原始边界。"
+    ]
+  },
+  {
+    "name": "gmt-terrain-map",
+    "title": "高程设色与地形阴影",
+    "category": "制图",
+    "original": "GMT Geoscience Plotting Skill Suite",
+    "source": "https://github.com/zhongpenggeo/gmt_plot_skill",
+    "description": "用已有 DEM 做地形图，区分高程设色、阴影和坡度三种结果。",
+    "steps": [
+      "读取 DEM 的实际波段、单位、投影、分辨率和 NoData。单位未知时先澄清。",
+      "发现当前引擎的栅格渲染和 hillshade 命令，读参数后在派生图层上设置阴影，保留原高程层。要求坡度时单独检查输入及坡度配方条件。",
+      "回读栅格色带和高程范围，用带单位的色标说明高程。阴影强弱不能读作海拔；记录光照参数。"
+    ]
+  },
+  {
+    "name": "qgis-map-workflow",
+    "title": "从空间数据到专题图版面",
+    "category": "制图",
+    "original": "qgis-map-workflow",
+    "source": "https://github.com/maydengximin-sketch/qgis-map-workflow",
+    "description": "从点表或行政区面制作专题图，检查字段、地图范围和导出图例。",
+    "steps": [
+      "核对几何类型、坐标参考、匹配键和数据粒度。点坐标与行政区指标分开处理，检查未匹配记录。",
+      "面上数值可用 layer.symbology 分级；点上数值先查是否支持分级符号。不要把站点数量解释成密度。",
+      "创建或沿用布局，核对图例和字段单位、各类数量、未匹配项、地图框范围。通过本工作台导出用户指定的格式。"
+    ]
+  },
+  {
+    "name": "geoai-cartography-geoviz",
+    "title": "分级设色前的指标检查",
+    "category": "分析",
+    "original": "GeoAI Skills · Cartography & Geoviz",
+    "source": "https://github.com/muend/geoai-skills/tree/HEAD/skills/cartography-geoviz",
+    "description": "核对率值分母、零值、缺失值和断点后，为可比的行政区指标设色。",
+    "steps": [
+      "读出分子、分母和统计期。若用户要画率，找不到相同空间单元和统计期的分母时暂停比率制图；如实区分原始计数。",
+      "在派生结果计算指标，将零分母和空值标为无数据。按指定方法设置分级，记录实际断点、每档数量及无数据数量。",
+      "检查图例的首尾和边界值；跨年度比较时复用同一组断点和单位。"
+    ]
+  },
+  {
+    "name": "geopandas-map-layers",
+    "title": "属性连接与多图层叠加",
+    "category": "制图",
+    "original": "Scientific Agent Skills · GeoPandas",
+    "source": "https://github.com/K-Dense-AI/scientific-agent-skills/tree/HEAD/skills/geopandas",
+    "description": "把属性表与边界对应，叠加道路或点位，核对连接后能画出的记录。",
+    "steps": [
+      "读取两侧键值、前导零和重复数；叠加前核对坐标参考。出现一对多时先确定汇总规则。",
+      "查找引擎的连接或叠加操作，写入新图层；核对输入、输出和未匹配数量。按新字段设色，线和点置于面层上方。",
+      "核对图例、无数据面和目标范围，导出当前布局。工作台内执行，无需运行 Python。"
+    ]
+  },
+  {
+    "name": "mapbox-cartography",
+    "title": "配色、标注与图层层次",
+    "category": "制图",
+    "original": "Mapbox Cartography",
+    "source": "https://github.com/mapbox/mapbox-agent-skills/tree/HEAD/skills/mapbox-cartography",
+    "description": "让主体、背景、文字在目标出图比例尺下容易辨认，保留未被点名的样式。",
+    "steps": [
+      "读取图层顺序、现有符号与用户指定的图层。连续数值用连续色带，正负偏差明确中心值，类别用可区分的颜色。",
+      "读取当前样式后只修改指定图层或档位，保留其余断点、符号和透明度。按最终页面大小检查点线是否遮挡和文字重叠。",
+      "回读实际图层样式和图例；导出后核对二者颜色一致。"
+    ]
+  },
+  {
+    "name": "carto-inline-map",
+    "title": "分析结果预览与图例",
+    "category": "制图",
+    "original": "CARTO Render Inline Map",
+    "source": "https://github.com/CartoDB/agent-skills/tree/HEAD/skills/carto-render-inline-map",
+    "description": "先在当前工作台预览分析结果，核对颜色含义，再按需导出地图。",
+    "steps": [
+      "选择分析实际生成的图层，确认字段、范围及无数据处理。将它显示在当前画布，查看图层可见性。",
+      "根据当前样式核对图例和每档含义。仅预览时停在工作台；需要会话可交付图件时导出 map PNG，需完整图例和版面时导出 layout。",
+      "以导出回执为准给出图稿去向。此路线不调用 CARTO MCP，也不发布在线交互图。"
+    ]
+  },
+  {
+    "name": "geospatial-cartographic-visualization",
+    "title": "按研究问题选择地图表达",
+    "category": "制图",
+    "original": "Geospatial and Cartographic Visualization",
+    "source": "https://github.com/openai/plugins/tree/HEAD/plugins/build-web-data-visualization/skills/geospatial-and-cartographic-visualization",
+    "description": "按数据是位置、总量、比例还是等级，选择点图、符号图或分区设色图。",
+    "steps": [
+      "核对数据统计单元、几何类型、时间、来源和单位；用户比较面积时确认投影和面积计算口径。",
+      "位置用点，总量优先按符号大小表达，具有可比分母的比率可用面设色。先发现当前引擎支持的符号类型，不能支持时说明并商量替代图型。",
+      "图例注明单位和无数据含义。记录实际表达方式、范围和时间；交互网页发布需另行实现。"
+    ]
+  },
+  {
+    "name": "map-creator",
+    "title": "地点、线路与地标图",
+    "category": "制图",
+    "original": "Map Creator",
+    "source": "https://github.com/Hatari130/map-creator",
+    "description": "把有坐标的地标和已有路线放到一张图上，保留地理位置。",
+    "steps": [
+      "检查地标点坐标系、名称和序号，区分实测路径与仅有起终点的数据。",
+      "叠加真实路线、点和名称，起终点用不同符号；若手头只有点，优先画点图。只有明确要求示意连线时才连点并标注示意。",
+      "回读要素数和图层顺序，检查标签。科学成果沿用原坐标，不做生成式风格重绘。"
+    ]
+  },
+  {
+    "name": "opengis-gis-cartography",
+    "title": "研究区定位图与多面板组图",
+    "category": "制图",
+    "original": "OpenGIS-Agent · gis-cartography",
+    "source": "https://github.com/zhishimian/OpenGIS-Agent/tree/3c35b1a8c74369b84470f183fd0066fd391b52b8/gis_agent/skills/gis-cartography",
+    "description": "安排主图、定位图和统计面板，让地图和统计图使用同一批记录及分档。",
+    "steps": [
+      "明确每个面板需要的图层、同一批要素的 ID、统计字段、分母与分档。先按图层完成主图。",
+      "用 layout.inspect 读取已有地图框，按需查 layout.addFrame 的真实框型与参数。定位图单独设置范围；统计面板从同一批记录计算。没有相应图表框时交付地图和独立统计结果，并标明尚未排进同一页。",
+      "核对所有面板的类别、颜色和合计，核对图例及定位范围。按用途导出布局，单独说明导出的页面里有哪些面板。"
+    ]
+  },
+  {
+    "name": "gis-figure-craft",
+    "title": "同一研究区的系列图",
+    "category": "制图",
+    "original": "GIS Figure Craft",
+    "source": "https://github.com/Bo55LIKE69/gis-figure-craft",
+    "description": "让研究区概况图、地形图和多期专题图沿用同一套可比的版面。",
+    "steps": [
+      "列出每张图要回答的问题，记录共同边界、纸张大小和需要统一的比例尺。逐期检查指标单位与缺失值。",
+      "先完成一张布局，回读页面尺寸、地图框、字体和图例；用已有的布局操作为其余图稿沿用可比参数，分别设置标题和数据年份。",
+      "逐张检查范围、比例尺、指北针避让和实际断点，记录各图导出文件。条件不同时解释为何不能直接比色。"
+    ]
+  },
+  {
+    "name": "dsh-smart-charts",
+    "title": "地图与分组统计图",
+    "category": "制图",
+    "original": "DSH Smart Charts",
+    "source": "https://github.com/hherosoul/dsh-smart-charts/tree/HEAD/skills/smart-charts",
+    "description": "由同一图层汇总各区数量，与地图对照；先核实当前版面支持哪种图表。",
+    "steps": [
+      "从实际要素及相同的筛选条件分组，确认按条数还是字段求和。记录空类别和总数。",
+      "查看引擎可用的图表或统计表操作。支持图表时以同一数据生成，未提供需要的图型时给出具名统计表和地图。",
+      "将各组之和与纳入统计的记录核对；只有统计图确实进入输出页面时，才报告已经导出组图。本技能不执行 ECharts 网页脚本。"
+    ]
+  },
+  {
+    "name": "idesktopx-generate-map",
+    "title": "从现有数据画第一版地图",
+    "category": "制图",
+    "original": "超图 SuperMap · idesktopx-generate-map",
+    "source": "https://skillhub.supermapol.com/space/global/idesktopx-generate-map",
+    "description": "根据地图用途、比例尺和当前工程的点线面图层生成第一版。",
+    "steps": [
+      "先问清图要表现的变量和用途，读取实际图层、字段、范围与坐标系。确认是新建版面还是改已有图。",
+      "按几何类型安排面、线、点的顺序，对需要表达的指标应用符号，设置布局标题和图例。按实际参数发现 layer.symbology 和 layout.publication。",
+      "用 layout.inspect 和可用的绘制覆盖检查对照图层、实际范围、缺失项与图例。第一版出图后沿用同一工程修改。"
+    ]
+  },
+  {
+    "name": "idesktopx-basic-skills",
+    "title": "修改已有地图、版面与导出",
+    "category": "制图",
+    "original": "超图 SuperMap · idesktopx-basic-skills",
+    "source": "https://skillhub.supermapol.com/space/global/idesktopx-basic-skills",
+    "description": "在现有图层或页面上改一个属性，核对变化并导出 PDF、SVG 或 PNG。",
+    "steps": [
+      "读取活动工程与布局，定位目标图层、分档或元素。若有两个同名对象，先消除歧义。",
+      "改地图用图层命令；改布局先 layout.inspect，再带本次返回的 expected 调用 layout.edit。保留未点名的范围、断点和图层。",
+      "改后重新读取目标属性与图例，依据导出回执交付当前布局。经纬知图适配的是这些工作流，不涵盖原包全部 26 项桌面操作。"
+    ]
+  },
+  {
+    "name": "iserver-skills",
+    "title": "iServer 地图服务取图条件",
+    "category": "参考",
+    "original": "超图 SuperMap · iserver-skills",
+    "source": "https://skillhub.supermapol.com/space/global/iserver-skills",
+    "description": "查阅已发布的 iServer 地图怎样按范围、比例尺和尺寸取图。",
+    "steps": [
+      "原技能需要可访问的 iServer 地图服务及对应权限。核对服务地址、地图名、坐标参考、出图范围和像素尺寸。",
+      "本插件未连接 iServer 取图接口。用户已经取得的图片可作为注明来源的参考，缺坐标参考的图片不能当作已定位的 GIS 图层。"
+    ]
+  },
+  {
+    "name": "supermap-iobjects-java",
+    "title": "iObjects Java 专题图与排版接口",
+    "category": "参考",
+    "original": "超图 SuperMap · supermap-iobjects-java",
+    "source": "https://skillhub.supermapol.com/space/global/supermap-iobjects-java",
+    "description": "查阅 Java SDK 如何区分分段、标签、统计专题图和版面输出。",
+    "steps": [
+      "原技能面向 SuperMap iObjects Java 开发环境。先区分任务是开发 SDK 应用，还是在已有工程中得到一张图。",
+      "前者需要对应 SDK、运行时及授权。后者可另选经纬知图的分级设色或布局技能。本插件未集成 Java SDK。"
+    ]
+  },
+  {
+    "name": "iclient-mapboxgl-skills",
+    "title": "网页地图与矢量瓦片发布条件",
+    "category": "参考",
+    "original": "超图 SuperMap · iclient-mapboxgl-skills",
+    "source": "https://skillhub.supermapol.com/space/global/iclient-mapboxgl-skills",
+    "description": "查阅交互网页需要的 GeoJSON、瓦片服务、样式和浏览器客户端。",
+    "steps": [
+      "区分本机工作台预览与需要外部用户访问的网页。记录地图数据、瓦片服务、交互需要和部署环境。",
+      "本插件未提供 SuperMap iClient for MapboxGL 的网页生成、部署操作。地图截图或布局文件不能用作网页发布成功的凭据。"
+    ]
+  },
+  {
+    "name": "clientx-skills",
+    "title": "ClientX 三维场景条件",
+    "category": "参考",
+    "original": "超图 SuperMap · clientx-skills",
+    "source": "https://skillhub.supermapol.com/space/global/clientx-skills",
+    "description": "查阅 ClientX 三维场景的数据格式、视点与场景配置。",
+    "steps": [
+      "先识别数据是三维模型、场景服务，还是二维 DEM。记录客户端、坐标参考、高程基准和目标视点。",
+      "本插件未接入 ClientX。二维地形设色可另选地形技能，不能据此报告已在 ClientX 中加载三维数据。"
+    ]
+  },
+  {
+    "name": "iclient3d-skills",
+    "title": "iClient3D 网页三维场景条件",
+    "category": "参考",
+    "original": "超图 SuperMap · iclient3d-skills",
+    "source": "https://skillhub.supermapol.com/space/global/iclient3d-skills",
+    "description": "查阅 Web 三维场景需要的服务、相机和地形配置。",
+    "steps": [
+      "明确交付要求是单个视图还是可交互的网页地球，核对地形、场景图层和相机参数。",
+      "原技能依赖超图三维 Web 客户端及可访问的数据服务，本插件未集成该客户端。二维地图导出不能代替网页场景验收。"
+    ]
+  },
+  {
+    "name": "agentx-server-gis-data-process",
+    "title": "绘图前的字段与坐标整理",
+    "category": "数据",
+    "original": "超图 SuperMap · agentx-server-gis-data-process",
+    "source": "https://skillhub.supermapol.com/space/global/agentx-server-gis-data-process",
+    "description": "在绘图副本检查字段、坐标系和几何，为专题设色准备数据。",
+    "steps": [
+      "读取数据摘要和原始记录数，列出缺坐标系、空几何、字段类型不一致的记录。未知坐标系请用户确认。",
+      "发现内部转换、字段或几何处理操作。先查看参数和作用范围，使用新派生层；没有独立输出能力时不覆盖原层。",
+      "比较记录数、范围、关键字段和类型，确认单位、空值处理后再绘图。"
+    ]
+  },
+  {
+    "name": "agentx-server-gis-vector-analysis",
+    "title": "裁剪与叠加后的专题图",
+    "category": "分析",
+    "original": "超图 SuperMap · agentx-server-gis-vector-analysis",
+    "source": "https://skillhub.supermapol.com/space/global/agentx-server-gis-vector-analysis",
+    "description": "用边界裁剪或叠加矢量图层，并核对结果后出图。",
+    "steps": [
+      "确认输入图层与掩膜、空间关系、距离单位和边界接触处理。按需要发现内部 clip、intersect 或缓冲工具并读取参数。",
+      "将结果写入新图层。检查实际输出 ID、要素数、面积或距离；相交分割后不可用记录条数替代唯一对象数。",
+      "将掩膜边界与结果叠加，说明统计的是原始对象还是裁剪片段。"
+    ]
+  },
+  {
+    "name": "agentx-server-gis-raster-analyst",
+    "title": "从 DEM 或影像生成专题图",
+    "category": "分析",
+    "original": "超图 SuperMap · agentx-server-gis-raster-analyst",
+    "source": "https://skillhub.supermapol.com/space/global/agentx-server-gis-raster-analyst",
+    "description": "读取已有栅格的网格、波段与单位，再计算派生栅格并设色。",
+    "steps": [
+      "读取波段、单位、NoData、分辨率与投影；多栅格运算先核对网格对齐。明确要计算坡度、指数还是等高线。",
+      "发现引擎实际支持的栅格操作，在新图层输出。坡度配方可用时先查条件和单位，检查失败不可绕过；本地普通栅格计算不带服务端像元核验。",
+      "核对实际值域、NoData、单位和色带。保留源栅格，写明本次实际核验的范围。"
+    ]
+  },
+  {
+    "name": "gpapy-skills",
+    "title": "多步骤地理处理与制图",
+    "category": "分析",
+    "original": "超图 SuperMap · gpapy-skills",
+    "source": "https://skillhub.supermapol.com/space/global/gpapy-skills",
+    "description": "将裁剪、统计、制图拆成有输入输出的内部工具步骤。",
+    "steps": [
+      "列出每一步所需图层、参数、单位和预期结果，逐项查引擎的真实工具及条件，并确认输出采用新图层。",
+      "按依赖顺序执行，下一步只接收上一步成功返回的对象。失败时保存已有结果，指出失败步骤；不得改成执行外部 Python。",
+      "以最后一次成功回执核对数量、范围与图件。此流程只覆盖内部工具支持的处理，不运行 GPA 服务。"
+    ]
+  },
+  {
+    "name": "iportal-skills",
+    "title": "iPortal 资源检索条件",
+    "category": "参考",
+    "original": "超图 SuperMap · iportal-skills",
+    "source": "https://skillhub.supermapol.com/space/global/iportal-skills",
+    "description": "查阅门户中的地图、场景、数据和服务分别能为出图提供什么。",
+    "steps": [
+      "原技能需要 iPortal 实例、资源权限及目录。核对资源类型、更新时间、使用范围和坐标参考。",
+      "本插件未接入 iPortal 的资源目录。可使用用户已获得并导入的文件，不能把门户检索说明当成已经取得数据。"
+    ]
+  }
+]

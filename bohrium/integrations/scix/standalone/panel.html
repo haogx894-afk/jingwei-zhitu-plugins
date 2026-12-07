@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>经纬知图</title><link rel="stylesheet" href="workbench.css"></head>
+<body><main class="native-site wb-site" data-native-theme="light">
+<iframe class="native-frame" id="engine" title="经纬知图完整 GIS" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+<div id="panel"></div><div id="cover" role="status">正在启动本地 GIS…</div>
+<div hidden><span id="status"></span>
+<button id="import"></button><button id="restore"></button><button id="save"></button><button id="backup"></button>
+<button id="versions"></button><button id="history"></button>
+<input id="data-file" type="file" multiple><input id="project-file" type="file" accept=".rgis,.json"></div>
+<a id="download" hidden>下载刚导出的图</a>
+<dialog id="detail"><button id="close">关闭</button><h2 id="detail-title"></h2><div id="detail-body"></div></dialog>
+</main><script type="module" src="workbench.js"></script></body></html>

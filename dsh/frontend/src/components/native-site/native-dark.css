@@ -1,0 +1,116 @@
+/* Approved black-theme preview. Scoped to the native workspace; paper, maps and images retain their own colours.
+   Native counterparts: crates/ui-egui/themes/dark.json and Tokens::dark in rustgis-host.patch. */
+.native-site[data-native-theme=dark] {
+  color-scheme: dark;
+  --night-surface: #000;
+  --night-input: #101010;
+  --night-hover: #1b1b1b;
+  --night-border: #292929;
+  --night-control-border: #474747;
+  --night-text: #ededed;
+  --night-muted: #a6a6a6;
+  --night-dim: #929292;
+  --night-accent: #8ab4ff;
+  --night-selected: #11203a;
+  --night-action: #3065c2;
+  --night-good: #8cc7a0;
+  --night-warning: #efb578;
+  --night-danger: #f08c8c;
+  background: var(--night-surface);
+  color: var(--night-text);
+}
+.native-site[data-native-theme=dark] :where(.native-titlebar,.native-account,.native-dialog,.dialog-heading) {
+  background: var(--night-surface); color: var(--night-text); border-color: var(--night-border);
+}
+.native-site[data-native-theme=dark] :where(.native-dialog,.native-account) {color-scheme:dark;border-color:var(--night-control-border);box-shadow:0 16px 64px #000b}
+.native-site[data-native-theme=dark] .native-dialog::backdrop {background:#0008;backdrop-filter:blur(3px)}
+.native-site[data-native-theme=dark] .native-titlebar .command-search {background:var(--night-surface);border-color:var(--night-border);color:var(--night-muted)}
+.native-site[data-native-theme=dark] .native-titlebar .avatar {background:var(--night-input);border-color:var(--night-control-border);color:var(--night-text)}
+.native-site[data-native-theme=dark] .native-titlebar .save-state {color:var(--night-muted)}
+.native-site[data-native-theme=dark] .native-titlebar .save-state.warning {color:var(--night-warning)}
+.native-site[data-native-theme=dark] :where(.site-summary,.material-card .thumb) {background:var(--night-input);border-color:var(--night-border)}
+.native-site[data-native-theme=dark] :where(.site-tabs,.site-segment,.project-row,.material-card,.archive-messages article,.native-account hr) {border-color:var(--night-border)}
+.native-site[data-native-theme=dark] :where(.site-help,.site-empty,.project-row small,.material-card small,.native-dialog label) {color:var(--night-muted)}
+.native-site[data-native-theme=dark] :where(.material-card a,.site-tabs .selected,.site-segment .selected) {color:var(--night-accent)}
+.native-site[data-native-theme=dark] :where(.site-tabs .selected,.site-segment .selected) {border-bottom-color:var(--night-accent)}
+.native-site[data-native-theme=dark] :where(.native-dialog input,.native-dialog select) {background:var(--night-input);color:var(--night-text);border-color:var(--night-control-border)}
+.native-site[data-native-theme=dark] input::placeholder {color:var(--night-dim)}
+.native-site[data-native-theme=dark] .native-dialog button.outline {background:var(--night-surface);border-color:var(--night-control-border)}
+.native-site[data-native-theme=dark] .native-dialog .danger-text {color:var(--night-danger)}
+.native-site[data-native-theme=dark] .site-warning {background:var(--night-surface);color:var(--night-warning);border-color:#a86d34}
+.native-site[data-native-theme=dark] .site-feedback {background:#102017;color:var(--night-good)}
+.native-site[data-native-theme=dark] .auth-expired {background:var(--night-surface);color:var(--night-warning);border-color:#a86d34;box-shadow:0 6px 24px #0009}
+.native-site[data-native-theme=dark] .auth-expired button {background:var(--night-action);color:#fff}
+.native-site[data-native-theme=dark] .native-loading {background:#000e;color:var(--night-muted)}
+
+/* Assistant surfaces: no independent blue-grey backgrounds. */
+.native-site[data-native-theme=dark] .gis-assistant {color:var(--night-text)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.ai,.ai-header,.composer,.change,.change-title,.export-top,.popover,.modal-card,.rail-tip) {
+  background:var(--night-surface);color:var(--night-text);border-color:var(--night-border);
+}
+.native-site[data-native-theme=dark] .gis-assistant :where(.popover,.modal-card,.rail-tip,.toast,.change,.markdown-table-scroll) {border-color:var(--night-control-border)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.ai-header button,.scope button,.suggestion,.connection-link,.popover .row button,.memory-box button,.memory-actions button) {
+  background:var(--night-surface);color:var(--night-text);border-color:var(--night-control-border);
+}
+.native-site[data-native-theme=dark] .gis-assistant .user {background:#131313;color:var(--night-text)}
+.native-site[data-native-theme=dark] .gis-assistant .box {background:var(--night-input);border-color:var(--night-control-border);box-shadow:none}
+.native-site[data-native-theme=dark] .gis-assistant .box:focus-within {border-color:var(--night-accent);box-shadow:none}
+.native-site[data-native-theme=dark] .gis-assistant textarea {color:var(--night-text);background:transparent}
+.native-site[data-native-theme=dark] .gis-assistant textarea::placeholder {color:var(--night-dim)}
+.native-site[data-native-theme=dark] .gis-assistant .popover select {background:var(--night-input);color:var(--night-text);border-color:var(--night-control-border)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.history-item.selected,.popover .row button.on) {background:var(--night-selected);color:var(--night-accent);border-color:#425f87}
+.native-site[data-native-theme=dark] .gis-assistant :where(.thread,.change-title,.table-actions,.export-actions,.memory-box,.memory-note,.detail-list,.process-content,.markdown-body hr,.markdown-body blockquote,.progress,.export-card,.memory-progress) {border-color:var(--night-border)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.muted,.tools,.thread,.scope,.hint,.reply-mark,.cell-label,.scope-note,.details,.empty,.table-actions button,.message-actions button,.bottomline,.bottomline button,.popover p,.popover label,.history-item span,.history-delete,.modal-card p,.modal-card li,.memory-note,.memory-status,.step,.progress-foot,.execution-process,.process-count,.process-caption,.process-update .markdown-body,.markdown-image-label,.export-top p,.change-title .tag) {color:var(--night-muted)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.reply-mark svg,.process-current,.step.current,.progress-foot button,.memory-box button,.memory-note button,.memory-progress,.tool-record-body button,.export-actions button,.export-actions a) {color:var(--night-accent)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.verified,.step.done,.step-status) {color:var(--night-good)}
+.native-site[data-native-theme=dark] .gis-assistant .execution-step.failed .step-status {color:var(--night-warning)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.detail-list strong,.memory-box strong) {color:var(--night-text)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.memory-summary,.tool-record-body) {background:var(--night-input);color:var(--night-muted);border-color:var(--night-border)}
+.native-site[data-native-theme=dark] .gis-assistant .progress-track {background:var(--night-border)}
+.native-site[data-native-theme=dark] .gis-assistant .progress-track div {background:var(--night-accent)}
+.native-site[data-native-theme=dark] .gis-assistant .process-indicator {background:var(--night-muted)}
+.native-site[data-native-theme=dark] .gis-assistant .process-indicator.running {background:var(--night-accent);box-shadow:0 0 0 3px var(--night-selected)}
+.native-site[data-native-theme=dark] .gis-assistant .modal {background:#0008;backdrop-filter:blur(3px)}
+.native-site[data-native-theme=dark] .gis-assistant .modal-card {border:1px solid var(--night-control-border);box-shadow:0 16px 60px #000b}
+.native-site[data-native-theme=dark] .gis-assistant .modal .preview {background:var(--night-input)}
+.native-site[data-native-theme=dark] .gis-assistant :where(.popover,.rail-tip) {box-shadow:0 9px 26px #0009}
+.native-site[data-native-theme=dark] .gis-assistant .toast {background:var(--night-input);color:var(--night-text);border:1px solid var(--night-control-border)}
+
+/* Actual tables, including markdown and deterministic change receipts. */
+.native-site[data-native-theme=dark] .gis-assistant :where(th,td,.markdown-table-scroll) {border-color:var(--night-border)}
+.native-site[data-native-theme=dark] .gis-assistant th {background:var(--night-surface);color:var(--night-muted)}
+.native-site[data-native-theme=dark] .gis-assistant td:nth-child(2) {color:var(--night-muted)}
+.native-site[data-native-theme=dark] .gis-assistant td:last-child {color:var(--night-accent)}
+.native-site[data-native-theme=dark] .gis-assistant .markdown-body td {color:var(--night-text)}
+.native-site[data-native-theme=dark] .gis-assistant .markdown-body :where(strong,h1,h2,h3,h4,h5,h6) {color:#f5f5f5}
+.native-site[data-native-theme=dark] .gis-assistant .markdown-body blockquote {color:var(--night-muted)}
+.native-site[data-native-theme=dark] .gis-assistant .markdown-body a {color:var(--night-accent)}
+.native-site[data-native-theme=dark] .gis-assistant .markdown-body :where(code,pre) {background:var(--night-input);color:var(--night-accent);border-color:var(--night-border)}
+.native-site[data-native-theme=dark] .gis-assistant .markdown-body pre code {background:none}
+.native-site[data-native-theme=dark] .gis-assistant :where(.notice,.error-banner) {background:var(--night-surface);color:var(--night-warning);border-color:#a86d34}
+.native-site[data-native-theme=dark] .gis-assistant .notice summary {color:var(--night-warning)}
+
+/* Shared interactions come last, so white light-theme buttons cannot win on hover. */
+.native-site[data-native-theme=dark] button:hover,
+.native-site[data-native-theme=dark] .native-titlebar button:hover,
+.native-site[data-native-theme=dark] .native-dialog button:hover,
+.native-site[data-native-theme=dark] .gis-assistant button:hover,
+.native-site[data-native-theme=dark] .gis-assistant a.button:hover {background:var(--night-hover)}
+.native-site[data-native-theme=dark] :focus-visible {outline-color:var(--night-accent)}
+.native-site[data-native-theme=dark] button.primary,
+.native-site[data-native-theme=dark] .gis-assistant :where(.send,.memory-actions .primary) {background:var(--night-action);color:#fff;border-color:#497fd8}
+.native-site[data-native-theme=dark] button.primary:hover,
+.native-site[data-native-theme=dark] .gis-assistant :where(.send:hover,.memory-actions .primary:hover),
+.native-site[data-native-theme=dark] .auth-expired button:hover {background:#3977dc}
+.native-site[data-native-theme=dark] .gis-assistant .rail-open {background:#171717d9;color:var(--night-text);border-color:#5d5d5d;box-shadow:-2px 2px 10px #0006}
+.native-site[data-native-theme=dark] .gis-assistant .rail-open:hover,
+.native-site[data-native-theme=dark] .gis-assistant .rail-open:focus-visible {background:#242424ed;outline-color:var(--night-accent)}
+.native-site[data-native-theme=dark] .gis-assistant .tab-badge {background:var(--night-accent);color:#000}
+.native-site[data-native-theme=dark] .gis-assistant .assistant-resizer:hover::after,
+.native-site[data-native-theme=dark] .gis-assistant .assistant-resizer:focus-visible::after,
+.native-site[data-native-theme=dark] .gis-assistant.resizing .assistant-resizer::after {background:var(--night-accent)}
+/* These compact setting controls have deeper selectors in the shared light stylesheet. */
+.native-site[data-native-theme=dark] .gis-assistant .popover .row button {background:var(--night-surface);color:var(--night-text);border-color:var(--night-control-border)}
+.native-site[data-native-theme=dark] .gis-assistant .popover .row button.on {background:var(--night-selected);color:var(--night-accent);border-color:#425f87}
+.native-site[data-native-theme=dark] .gis-assistant .popover .row button:hover {background:var(--night-hover)}
+.native-site[data-native-theme=dark] .gis-assistant .messages {scrollbar-color:var(--night-control-border) transparent}

@@ -1,0 +1,204 @@
+--- a/crates/engine/src/policy/harness.rs
++++ b/crates/engine/src/policy/harness.rs
+@@ -5,12 +5,13 @@
+ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+ use web_time::{Duration, Instant};
+ 
+-struct Live(AtomicBool);
++struct Live(AtomicBool, bool);
+ impl Revocation for Live {
+     fn allows(&self, effects: Effects) -> bool {
+         self.0.load(Ordering::SeqCst) && [Effects::NONE,
+             Effects::NONE.with(Effect::Edits), Effects::NONE.with(Effect::Network),
+             Effects::NONE.with(Effect::Edits).with(Effect::Network)].contains(&effects)
++            || self.0.load(Ordering::SeqCst) && self.1 && [Effects::NONE.with(Effect::Files), Effects::NONE.with(Effect::Files).with(Effect::Edits)].contains(&effects)
+     }
+ }
+ struct Held {
+@@ -36,10 +37,11 @@
+     let Some(spec)=s.registry.get(command) else {return json!({"status":"unknown","reason":"命令不在当前注册表"});};
+     let declared=classification(spec);
+     let Some(params)=params else {
+-        return json!({"status":if declared["files"]==true {"blocked"}else if declared["network"]==true {"approval_required"}else{"unknown"},
+-            "reason":"仅按命令声明；需要拟执行参数才能复核完整策略","declaration":declared});
++        return json!({"status":if command=="layer.addData" {"approval_required"}else if declared["files"]==true {"blocked"}else if declared["network"]==true {"approval_required"}else{"unknown"},
++            "reason":if command=="layer.addData" {"仅支持明确的本地 Shapefile 单次读取；需提供 path，批准前不检查或读取文件"}else if declared["files"]==true {"当前 Harness 未接通此文件操作；单次文件读取只支持 layer.addData 的 Shapefile"}else{"仅按命令声明；需要拟执行参数才能复核完整策略"},"declaration":declared});
+     };
+-    let live=Arc::new(Live(AtomicBool::new(true)));
++    if command=="layer.addData" { if let Err(reason)=crate::cmd::file_import::request(params) {return json!({"status":"blocked","reason":reason,"blocked_reason":reason,"declaration":declared,"approvalCreated":false});} }
++    let live=Arc::new(Live(AtomicBool::new(true),command=="layer.addData"));
+     let scope=Scope::agent(AgentAccess::Review,true,"jwzt-harness",Some("jwzt-harness".into()),live);
+     let (status,reason)=match s.review(&scope,&Call::command(command,params.clone())) {
+         Outcome::Allowed=>("allowed","当前命令与参数通过 Harness 权限判定；不是执行许可或参数完整性保证".to_owned()),
+@@ -61,7 +63,9 @@
+                 return Err("审批与命令或参数不匹配；结果未提交".into());
+             }
+             if Instant::now() > h.deadline {
+-                return Err(if h.permit.is_some() {"联网已获批准，但结果交付许可已过期；可能已经下载，结果未导入"}
++                return Err(if h.network.as_ref().is_some_and(|n| n["kind"]=="shapefile") {
++                    if h.permit.is_some() {"文件读取已获批准，但交付许可已过期；可能已经读取，结果未导入"} else {"等待文件审批已过期；文件未读取"}
++                } else if h.permit.is_some() {"联网已获批准，但结果交付许可已过期；可能已经下载，结果未导入"}
+                     else {"等待审批已过期；联网未执行"}.into());
+             }
+             if p["stage"] == "authorize" {
+@@ -71,7 +75,7 @@
+                 if let Some(network) = &h.network {
+                     let mut descriptor=network.clone(); descriptor["request_id"]=json!(h.id);
+                     if network["kind"]=="dem" { h.deadline=Instant::now()+Duration::from_secs(1260); descriptor["execution_timeout_ms"]=json!(1260000); }
+-                    let result = json!({"harness_network":descriptor});
++                    let result = if network["kind"]=="shapefile" {json!({"harness_file":descriptor})} else {json!({"harness_network":descriptor})};
+                     h.permit = Some(permit);
+                     self.held = Some(h);
+                     return Ok(result);
+@@ -83,8 +87,18 @@
+                 return Ok(result);
+             }
+             if p["stage"] != "complete" { return Err("无效的审批阶段".into()); }
+-            let permit = h.permit.take().ok_or("尚未获得本次联网许可")?;
++            let permit = h.permit.take().ok_or("尚未获得本次读取许可")?;
+             let network = h.network.as_ref().ok_or("本次操作没有外部响应")?;
++            let file=network["kind"]=="shapefile";
++            let body=p["response"].as_str().ok_or("缺少已批准的读取响应")?;
++            if file {
++                if body.len()>29*1024*1024 {return Err("文件响应超过预算".into());}
++                let path=h.params["path"].as_str().ok_or("缺少批准的文件路径")?;
++                s.policy.browser_response=Some((format!("local-file:{path}"),body.as_bytes().to_vec()));
++                let result=s.run_permitted(h.scope.clone(),permit,&h.call);
++                s.policy.browser_response=None;
++                return result;
++            }
+             let dem=network["kind"]=="dem";
+             let url=if dem { "raster.addDem" } else { network["url"].as_str().ok_or("缺少已批准地址")? };
+             let body = p["response"].as_str().ok_or("缺少联网响应")?;
+@@ -94,29 +108,31 @@
+             s.policy.browser_response = None;
+             return result;
+         }
+-        let live = Arc::new(Live(AtomicBool::new(true)));
++        let file = if cmd=="layer.addData" {Some(crate::cmd::file_import::request(&params)?)} else {None};
++        let live = Arc::new(Live(AtomicBool::new(true),file.is_some()));
+         let actor = "jwzt-harness";
+         let scope = Scope::agent(AgentAccess::Review, true, actor, Some(actor.into()), live.clone());
+         let call = Call::command(cmd, params.clone()).with_request(execution);
+         match s.review(&scope, &call) {
+             Outcome::Allowed => s.run_scoped(scope, &call),
+             Outcome::Refused(reason) => Err(format!(
+-                "经纬知图 DSH 桥接拒绝此操作：{}。这里只支持内部编辑及经 DSH 单次批准的联网；桌面 Agent/full access 开关对此桥接无效。",
+-                reason.split(". This caller needs approval").next().unwrap_or(&reason))),
++                "经纬知图 DSH 桥接拒绝此操作：{}。这里只支持内部编辑、单次批准的联网及指定 Shapefile 导入；其他文件、脚本与插件权限未开放；桌面 Agent/full access 开关对此桥接无效。",
++                if reason.contains("authority was revoked") {"当前桥接未授予此命令所需的权限"} else {reason.split(". This caller needs approval").next().unwrap_or(&reason)})),
+             Outcome::NeedsApproval(pending) => {
+                 // Browser query transport is separate from permission. Do not ask
+                 // users to approve a known unsupported platform operation.
+                 if matches!(cmd, "cube.open" | "stac.addCube") {
+                     return Err("此命令会联网，但 Web 引擎尚不支持 STAC 数据立方体。请用 stac.search 查找资产；数据立方体不是可计算坡度的 DEM 栅格。此限制不是审批拒绝，桌面 full access 开关无效。".into());
+                 }
+-                let network = if cmd=="raster.addDem" { Some(crate::cmd::dem::request(&params)?) }
++                let is_file=file.is_some();
++                let network = if is_file {file.clone()} else if cmd=="raster.addDem" { Some(crate::cmd::dem::request(&params)?) }
+                     else { crate::cmd::stac::harness_request(s, cmd, &params)?.map(|url|json!({"url":url,"max_bytes":4194304})) };
+                 self.sequence += 1;
+                 let id = format!("{}:{}", execution, self.sequence);
+                 let r = pending.review();
+                 let result = json!({"harness_approval":{"request_id":id,"what":r.what,"why":r.why,
+-                    "steps":r.steps,"details":if cmd=="raster.addDem" {json!({"policy":r.details,"transfer":network})} else {json!(r.details)},"network":true,
+-                    "scope":"仅本次精确命令及参数；不授予文件、脚本或插件权限"}});
++                    "steps":r.steps,"details":if cmd=="raster.addDem" || is_file {json!({"policy":r.details,"transfer":network})} else {json!(r.details)},"network":!is_file,"files":is_file,
++                    "scope":if is_file {"仅本次指定 Shapefile 及列出的同名配套文件；不授予目录、写入、其他文件、脚本或插件权限"}else{"仅本次精确命令及参数；不授予文件、脚本或插件权限"}}});
+                 self.held = Some(Held { id, execution:execution.into(), command:cmd.into(), params, call, scope, pending:Some(pending),
+                     permit:None, live, deadline:Instant::now()+Duration::from_secs(300), network });
+                 Ok(result)
+--- a/crates/engine/src/cmd/layer.rs
++++ b/crates/engine/src/cmd/layer.rs
+@@ -1321,6 +1321,10 @@
+ /// conversion in both whole-file and streamed paths; the source file is never rewritten.
+ fn add_data(s: &mut Session, p: &Value) -> CmdResult {
+     let path = s_req(p, "path")?;
++    if s.policy.browser_response.as_ref().is_some_and(|(key,_)|key==&format!("local-file:{path}")) {
++        let (_,body)=s.policy.browser_response.take().unwrap();
++        return super::file_import::consume(s,p,&body);
++    }
+     let path = &*gdb_path(path);
+     // `"as": "scan"` opens a TIFF, PNG or JPEG as a picture with no coordinates, a photo too.
+     let scan = super::raster::wants_scan(p, path)?;
+--- a/crates/engine/src/cmd/mod.rs
++++ b/crates/engine/src/cmd/mod.rs
+@@ -28,6 +28,7 @@
+ pub mod imagery;
+ pub mod items;
+ pub mod labels;
++pub(crate) mod file_import;
+ pub mod layer;
+ pub mod layer_copy;
+ pub mod layout;
+--- a/crates/engine/src/cmd/capability.rs
++++ b/crates/engine/src/cmd/capability.rs
+@@ -131,6 +131,12 @@
+             runtime = "available";
+             runtime_reason = "当前构建注册的内部命令及已接通的 Harness 执行通道";
+         }
++        if id=="layer.addData" {
++            runtime="available";
++            runtime_reason="DSH 单次批准后读取指定 Shapefile 及同名配套文件，在内部引擎中完整嵌入；其他文件类型未接通";
++            if let Some(params)=params { if let Err(e)=super::file_import::request(params) {issues.push(e);} }
++            remaining.push("文件存在性、坐标系和数据有效性仅在用户批准后读取并核验；未读取文件".into());
++        }
+         if matches!(id, "layout.inspect" | "layout.edit") {
+             let inspect = super::layout::inspect_snapshot(s, params.unwrap_or(&json!({})));
+             match inspect {
+--- /dev/null
++++ b/crates/engine/src/cmd/file_import.rs
+@@ -0,0 +1,53 @@
++//! Exact, one-use local Shapefile transport for the DSH host. No filesystem I/O here.
++use serde_json::{Value, json};
++use crate::{CmdResult, Session};
++use base64::Engine;
++const MAX: usize = 20 * 1024 * 1024;
++const EXT: [&str; 5] = ["shp", "shx", "dbf", "prj", "cpg"];
++pub(crate) fn request(p: &Value) -> Result<Value, String> {
++    let object=p.as_object().ok_or("Shapefile 参数必须是对象")?;
++    if object.keys().any(|k| !["path","name","crs","stream"].contains(&k.as_str())) {
++        return Err("Shapefile 导入仅支持 path、name、crs 和 stream:false；不能附加其他动作".into());
++    }
++    let path=p["path"].as_str().ok_or("缺少本地 .shp 绝对路径")?;
++    let absolute=path.starts_with('/') || (path.as_bytes().get(1)==Some(&b':') && path.as_bytes().get(2).is_some_and(|c| *c==b'\\' || *c==b'/'));
++    if !absolute || path.len()>4096 || path.contains('\0') || !path.to_ascii_lowercase().ends_with(".shp") || path.split(['/', '\\']).any(|x| x==".." || x==".") {
++        return Err("请选择规范的本地 .shp 绝对路径；不支持网址、目录或其他文件类型".into());
++    }
++    if p.get("stream").is_some_and(|v| v!=false) { return Err("浏览器导入不能保留本地流式文件引用".into()); }
++    for (k,max) in [("name",200),("crs",8192)] {
++        if p.get(k).is_some_and(|v| v.as_str().is_none_or(|s| s.trim().is_empty() || s.chars().count()>max)) { return Err(format!("无效导入参数 {k}")); }
++    }
++    let stem=&path[..path.len()-4]; let uppercase=path.ends_with(".SHP");
++    let files:Vec<Value>=EXT.iter().map(|ext| {
++        let file=if *ext=="shp" {path.to_string()} else {format!("{stem}.{}",if uppercase {ext.to_uppercase()} else {ext.to_string()})};
++        let name=file.rsplit(['/', '\\']).next().unwrap();
++        json!({"path":file,"name":name,"required":(["shp","shx","dbf"].contains(ext))})
++    }).collect();
++    Ok(json!({"kind":"shapefile","path":path,"max_bytes":MAX,"files":files}))
++}
++pub(crate) fn consume(s:&mut Session,p:&Value,body:&[u8])->CmdResult {
++    let expected=request(p)?;
++    let value:Value=serde_json::from_slice(body).map_err(|_|"本地文件响应不是有效 JSON")?;
++    let files=value["files"].as_array().filter(|x| x.len()<=5).ok_or("本地文件响应必须只包含已批准的配套文件")?;
++    let mut entries=Vec::new(); let mut seen=std::collections::HashSet::new(); let mut total=0;
++    for file in files {
++        let part=expected["files"].as_array().unwrap().iter().find(|x| x["path"]==file["path"] && x["name"]==file["name"]).ok_or("本地文件响应与批准路径不匹配")?;
++        let name=part["name"].as_str().unwrap();
++        if !seen.insert(name.to_owned()) {return Err("配套文件重复，不导入".into());}
++        let encoded=file["data_base64"].as_str().ok_or("缺少文件内容")?;
++        if encoded.len()>(MAX-total).div_ceil(3)*4 {return Err("配套文件超过 20 MiB".into());}
++        let bytes=base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_|"文件内容编码无效")?;
++        total+=bytes.len(); if total>MAX {return Err("配套文件超过 20 MiB".into());}
++        entries.push((name.to_owned(),bytes));
++    }
++    for part in expected["files"].as_array().unwrap() {
++        let name=part["name"].as_str().unwrap();
++        if part["required"]==true && !seen.contains(name) {return Err(format!("缺少必需的配套文件 {name}"));}
++    }
++    if p.get("crs").is_none() && !entries.iter().any(|(n,_)|n.to_ascii_lowercase().ends_with(".prj")) {return Err("缺少 .prj 和明确 crs，不猜测坐标系".into());}
++    let archive=rustgis_data::zip::write(&entries)?;
++    let filename=expected["files"][0]["name"].as_str().unwrap();
++    let filename=format!("{}.zip",&filename[..filename.len()-4]);
++    super::layer::add_layers(s,p,&filename,&archive,None)
++}

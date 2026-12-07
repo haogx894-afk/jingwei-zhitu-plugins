@@ -1,0 +1,3 @@
+- insert:
+    - id: jwzt-workbench
+      name: '@jwzt/dsh-workbench'
