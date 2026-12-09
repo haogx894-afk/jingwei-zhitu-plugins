@@ -20,7 +20,7 @@ You need Bohrium desktop, a local workspace, and a compatible plugin TGZ. Deskto
 
    > Look at my selected layer. What's its name, how many features does it have, and which numeric fields can I map?
 
-5. Continue with the [first thematic map and export](../README.md#3-make-a-thematic-map). Download the actual output from **导出记录** (Export history), found under **⋯** in a narrow window. Confirm the saved status, then reopen the workbench in this conversation to check that the map returns.
+5. Continue with the [first thematic map and export](../README.md#make-the-population-map). Download the actual output from **导出记录** (Export history), found under **⋯** in a narrow window. Confirm the saved status, then reopen the workbench in this conversation to check that the map returns.
 
 ### Everyday controls
 
