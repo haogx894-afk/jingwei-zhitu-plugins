@@ -1,16 +1,18 @@
 # Jingwei Zhitu · 经纬知图
 
-**An editable GIS workbench for Bohrium and DeepSeek Harness.** Click an elevation layer and ask “How big is a pixel here?” Your agent reads the grid you selected. Ask it to calculate slope and the result appears as a new layer. You can change its colors, move the legend, and export the layout for print.
+**An editable GIS workbench for Bohrium and DeepSeek Harness.** Select a layer and ask “How big is a pixel here?” With two dates of satellite imagery, you can also ask where vegetation changed. The result stays in your map as a layer you can inspect, style, and export.
 
-[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Sample PDF](docs/examples/population-atlas.pdf) · [Inside the workbench](#inside-the-workbench)
+[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Beijing maps (PDF)](docs/examples/beijing-sentinel-maps.pdf) · [Inside the workbench](#inside-the-workbench)
 
-[![Population estimates for Europe and the Mediterranean, with a five-class blue legend, a scale bar and a locator globe. Open the exported PDF.](docs/images/population-atlas.png)](docs/examples/population-atlas.pdf)
+[![Vegetation around Beijing Olympic Forest Park on 7 April and 15 August 2023, followed by a map of the difference.](docs/images/beijing-olympic-forest-ndvi.png)](docs/images/beijing-olympic-forest-ndvi.png)
 
-*Europe and the Mediterranean, drawn with the bundled Natural Earth country data. The map shows estimated population per country. The boundaries between the five color classes are calculated from the full Countries layer.*
+**Beijing Olympic Forest Park, spring to summer.** The workbench calculated the normalized difference vegetation index (NDVI) for two Sentinel-2A scenes on a 10 m grid. The evaluation figure places the April and August rasters on the same color scale. In the third panel, teal marks an increase and brown a decrease. The comparison uses the 48,881 pixels with valid observations on both dates.
+
+Contains modified Copernicus Sentinel data (2023). [October satellite image](#beijing-in-true-color) · [Both maps as a PDF](docs/examples/beijing-sentinel-maps.pdf)
 
 ## Quick start
 
-**Just browsing?** Open the [sample PDF](docs/examples/population-atlas.pdf) to inspect the labels and country boundaries at full size.
+**Try this with your own imagery.** With two aligned, cloud-masked red and near-infrared reflectance layers open, ask “Show me the vegetation index for each date, then where it went up or down. Keep all three layers.” For a first map with bundled data, try the country example below.
 
 **Want to run it?** The public release currently contains source. On macOS you can build the DSH local edition. Packaging for Bohrium requires verified engine files. If you already have a compatible package, follow the install link for your app. [Release status](RELEASE.md)
 
@@ -27,7 +29,7 @@ On an empty map, click **添加示例国家数据** (Add sample countries). Clic
 
 > Use the population estimate (pop_est) to color all the countries in five shades of blue, with roughly the same number of countries in each group. Then zoom to Europe and the Mediterranean. Give me an A4 landscape layout with a title, a legend, a scale bar, and a small globe showing the area. Credit Natural Earth.
 
-Check the legend against the example. The field is `pop_est`, and the darkest class starts at about **39.3 million people**. Try one edit by hand, such as moving the legend. Then ask **“Export this layout as a PDF.”** Open the file from **导出记录** in Bohrium or **下载刚导出的图** in DSH local. You can reopen the saved project in the same conversation.
+Check the legend against the [population map PDF](docs/examples/population-atlas.pdf). The field is `pop_est`, and the darkest class starts at about **39.3 million people**. Try one edit by hand, such as moving the legend. Then ask **“Export this layout as a PDF.”** Open the file from **导出记录** in Bohrium or **下载刚导出的图** in DSH local. You can reopen the saved project in the same conversation.
 
 ## Inside the workbench
 
@@ -37,7 +39,18 @@ Check the legend against the example. The field is `pop_est`, and the darkest cl
 | District boundaries and an attribute you want to map | Import a GeoJSON or zipped Shapefile. Ask “Which numeric fields can I map?” Pick one, request a graduated color scheme, then inspect a district on the map. |
 | A figure you are revising | Ask “What changed since the version saved before your last edit?” Compare the saved versions, adjust the layout, and export it as PNG, PDF, or SVG. A map without a page layout exports as PNG. |
 
+### Beijing in true color
+
+The workbench exported this view of Sentinel-2A tile 50TMK, acquired on 24 October 2023. It covers a wider area of Beijing than the forest-park study.
+
+<a href="docs/images/beijing-sentinel-true-color.png"><img src="docs/images/beijing-sentinel-true-color.png" width="350" alt="True-color satellite preview of Beijing, with urban streets, hills to the west, and a scale bar."></a>
+
+<details>
+<summary>See the workbench in Bohrium</summary>
+
 [![The Bohrium workbench with the GIS toolbar, layer list, map canvas, Skill library and figure export controls.](docs/images/bohrium-workbench.webp)](docs/images/bohrium-workbench.webp)
+
+</details>
 
 To import your files, open the project-name menu and choose **导入数据…** in Bohrium, or click **导入数据** in DSH local. The DSH service edition also supports approved DEM downloads, tile mosaicking, and a slope workflow that checks calculated values against individual pixels.
 
