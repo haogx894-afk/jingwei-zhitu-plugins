@@ -23,7 +23,7 @@ Use the local edition for a first trial. You need DSH desktop, its CLI, and a co
 
    > Use the local workbench and jwzt_local_* tools. Read the selected layer's name, feature count, coordinate system, and available numeric fields. Keep the map as it is.
 
-4. Continue with the [first thematic map and export](../README.md#make-the-population-map), adding the same local-tool prefix to each request. Keep the workbench open. Download the PNG using **下载刚导出的图** (Download the latest export) and open it to check the result.
+4. Continue with the [first thematic map and export](../README.md#make-the-population-map), adding the same local-tool prefix to each request. Keep the workbench open. Click **下载刚导出的图** (Download the latest export) and open the PDF to check the A4 landscape layout.
 5. Click **保存** (Save) and confirm the saved status. Reopen the workbench in the same conversation to check that the map returns. Click **下载工程备份** (Download project backup) to retain a portable `.rgis` file.
 
 The service plugin has a separate sidebar entry named **经纬知图**. When both are installed, the local entry and `jwzt_local_*` tools identify the local project. [Troubleshooting](../docs/TROUBLESHOOTING.md)

@@ -1,58 +1,54 @@
 # Jingwei Zhitu · 经纬知图
 
-**English** · [简体中文](README.zh-CN.md)　|　[Quick start](#quick-start) · [Bohrium](bohrium/README.md) · [DeepSeek Harness](dsh/README.md)
+**An editable GIS workbench for Bohrium and DeepSeek Harness.** Click an elevation layer and ask “How big is a pixel here?” Your agent reads the grid you selected. Ask it to calculate slope and the result appears as a new layer. You can change its colors, move the legend, and export the layout for print.
 
-**A GIS workbench beside your AI chat.** Select a layer in Bohrium or DeepSeek Harness and ask a question about it. The agent can read its attributes, calculate a new layer, or turn the current map into a figure. You can open the legend, adjust the colors, and edit the layout yourself before exporting.
+[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Sample PDF](docs/examples/population-atlas.pdf) · [Inside the workbench](#inside-the-workbench)
 
-> “Show me Europe and the Mediterranean. Color each country by its estimated population, use five shades of blue, and put a locator globe beside the map.”
+[![Population estimates for Europe and the Mediterranean, with a five-class blue legend, a scale bar and a locator globe. Open the exported PDF.](docs/images/population-atlas.png)](docs/examples/population-atlas.pdf)
 
-![Population estimates across Europe and the Mediterranean, shown in five shades of blue with a globe marking the study area.](docs/images/population-atlas.png)
-
-*The workbench exported this layout from its bundled Natural Earth data. The colors show estimated population per country, in five quantiles calculated across the full Countries layer. The request above is an example you can try.*
+*Europe and the Mediterranean, drawn with the bundled Natural Earth country data. The map shows estimated population per country. The boundaries between the five color classes are calculated from the full Countries layer.*
 
 ## Quick start
 
-**Choose the edition for your desktop app.** This repository currently ships source code. If you already have a compatible plugin package, follow the installation steps in the corresponding guide. Public installer downloads are pending. [Release notes](RELEASE.md)
+**Just browsing?** Open the [sample PDF](docs/examples/population-atlas.pdf) to inspect the labels and country boundaries at full size.
 
-| Desktop app | Where to start |
-| --- | --- |
-| **Bohrium** | Install the local plugin, open a **local** conversation, and choose **经纬知图** in the right sidebar. [Bohrium guide](bohrium/README.md#quick-start) |
-| **DeepSeek Harness (DSH)** | Open **经纬知图·本地体验** in the conversation sidebar. If you also have the service edition installed, ask the agent to use the local workbench. [DSH guide](dsh/README.md#quick-start) |
+**Want to run it?** The public release currently contains source. On macOS you can build the DSH local edition. Packaging for Bohrium requires verified engine files. If you already have a compatible package, follow the install link for your app. [Release status](RELEASE.md)
 
-Both local editions run without Docker. The host provides the chat model, and the workbench saves each conversation's project on your computer.
+| Desktop app | Open the workbench | Setup |
+| --- | --- | --- |
+| **Bohrium** | In a local workspace, choose **经纬知图** in the right sidebar. On a new task, send the opening request the plugin prepares. | [Install](bohrium/README.md#quick-start) · [Build prerequisites](bohrium/README.md#build-from-source) |
+| **DeepSeek Harness (DSH)** | Open **经纬知图·本地体验** in the conversation sidebar. If you also installed the service edition, start requests with “Use the local workbench.” | [Install](dsh/README.md#quick-start) · [Build from source](dsh/README.md#local-edition) |
+
+Both local editions use your desktop app’s chat model and save each conversation’s project on your computer. They run without Docker. Choose the [DSH service edition](dsh/README.md#service-edition) if you want to sign in to a backend that you or your team hosts.
 
 ### Make the population map
 
-1. In a new conversation, open the workbench. On the empty map, click **添加示例国家数据** (Add sample countries) and select **Countries**. The sample is bundled with the engine.
-2. Ask **“Which layer did I select? Does it have a population estimate?”** Look for **Countries** and the field `pop_est` in the reply.
-3. Ask **“Color the countries by pop_est. Use five quantiles across the whole layer and a light-to-dark blue palette. Frame Europe and the Mediterranean.”** Check the five ranges in the legend. To make a page like the example, add **“Use an A4 landscape layout with a title, locator globe, legend, scale bar, and Natural Earth credit.”**
-4. With the layout open, ask **“Export this layout as a PNG.”** Open the file from **导出记录** (Bohrium) or **下载刚导出的图** (DSH local). Once the workbench shows a local save, reopen the same conversation to continue editing.
+On an empty map, click **添加示例国家数据** (Add sample countries). Click **Countries** in the layer list, keep the workbench open, and send this in the same chat.
 
-## With your own data
+> Use the population estimate (pop_est) to color all the countries in five shades of blue, with roughly the same number of countries in each group. Then zoom to Europe and the Mediterranean. Give me an A4 landscape layout with a title, a legend, a scale bar, and a small globe showing the area. Credit Natural Earth.
 
-| Bring to the workbench | Try asking |
+Check the legend against the example. The field is `pop_est`, and the darkest class starts at about **39.3 million people**. Try one edit by hand, such as moving the legend. Then ask **“Export this layout as a PDF.”** Open the file from **导出记录** in Bohrium or **下载刚导出的图** in DSH local. You can reopen the saved project in the same conversation.
+
+## Inside the workbench
+
+| What you have | What to try |
 | --- | --- |
-| **A boundary layer** in GeoJSON or Shapefile ZIP | “Which districts have the highest values? Show the field and units you used, then label the top three.” |
-| **An elevation GeoTIFF** with one band, a projected CRS in meters, and elevations in meters | “How large is one pixel? Calculate slope in degrees, keep the original DEM, and color the new layer in five classes.” |
-| **A map ready for a paper** | “Put the legend beside the map, add a scale bar, and export the layout as a PDF.” |
+| A single-band elevation GeoTIFF on a projected grid, with horizontal and vertical units in meters | Select the layer and ask “How wide is a pixel here?” Then ask “Calculate slope in degrees. Keep the elevation layer and color the new slope layer in five classes.” |
+| District boundaries and an attribute you want to map | Import a GeoJSON or zipped Shapefile. Ask “Which numeric fields can I map?” Pick one, request a graduated color scheme, then inspect a district on the map. |
+| A figure you are revising | Ask “What changed since the version saved before your last edit?” Compare the saved versions, adjust the layout, and export it as PNG, PDF, or SVG. A map without a page layout exports as PNG. |
 
-Import through the project-name menu → **导入数据…** in Bohrium or **导入数据** in DSH local. Maps export to PNG. Layouts also export to PDF and SVG. After an agent edit, ask **“What changed since the previous saved version?”** For server-managed projects, approved DEM downloads and mosaicking, or scientific recipes, see the [DSH service edition](dsh/README.md#service-edition).
+[![The Bohrium workbench with the GIS toolbar, layer list, map canvas, Skill library and figure export controls.](docs/images/bohrium-workbench.webp)](docs/images/bohrium-workbench.webp)
 
-<details>
-<summary>See the workbench in Bohrium</summary>
-
-![Bohrium workbench with the layer list, map canvas, GIS toolbar, Skill library, and figure export controls.](docs/images/bohrium-workbench.webp)
-
-</details>
+To import your files, open the project-name menu and choose **导入数据…** in Bohrium, or click **导入数据** in DSH local. The DSH service edition also supports approved DEM downloads, tile mosaicking, and a slope workflow that checks calculated values against individual pixels.
 
 ## Development
 
-To run the host protocol tests without building the engine:
+To run the conversation and plugin protocol tests without building the GIS engine, use Node.js 22.12 or later.
 
 ```sh
-git clone --single-branch --branch codex/public-source https://github.com/haogx894-afk/jingwei-zhitu-plugins.git
+git clone https://github.com/haogx894-afk/jingwei-zhitu-plugins.git
 cd jingwei-zhitu-plugins
 node --test dsh/integrations/dsh/qa/*.test.mjs dsh/integrations/dsh/local-qa/*.test.mjs bohrium/integrations/scix/standalone/*.test.mjs
 ```
 
-[Installation and troubleshooting](docs/TROUBLESHOOTING.md) · [Report an issue](https://github.com/haogx894-afk/jingwei-zhitu-plugins/issues) · [Apache-2.0 license for project-owned code](LICENSE) · [Third-party notices](THIRD_PARTY.md)
+[Troubleshooting](docs/TROUBLESHOOTING.md) · [Report an issue](https://github.com/haogx894-afk/jingwei-zhitu-plugins/issues) · [Project license (Apache-2.0)](LICENSE) · [Third-party notices](THIRD_PARTY.md)
