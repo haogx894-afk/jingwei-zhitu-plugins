@@ -45,11 +45,7 @@
 
 </details>
 
-## Rust 用在哪里
-
-**GIS 引擎用 Rust 编写。** 构建时，脚本拉取固定版本的 RustGIS，应用经纬知图的补丁，再编译为 **WebAssembly**。工作台用这个引擎处理图层、渲染地图。TypeScript 和 JavaScript 把引擎接入右侧面板和 Agent 工具，Python 用于构建脚本和 DSH 服务版后端。[RustGIS 对应版本源码](https://github.com/opengeos/RustGIS/tree/6db08fe7203a54d568deeefcc21f6a7dcc38f26a) · [引擎构建脚本](dsh/scripts/build_rustgis_web.py)
-
-**为什么 GitHub 的 Languages 里看不到 Rust？** 公开分支以补丁文件保存我们对引擎的改动，上游的 `.rs` 源文件在构建时才下载。GitHub 按仓库收录的文件统计语言。要看经纬知图改了哪些 Rust 代码，可以直接读补丁。[共用引擎补丁](dsh/patches) · [玻尔专用引擎补丁](bohrium/integrations/scix/standalone/bohrium-engine.patch)
+## 开发与验证
 
 想先验证两个宿主与工具之间的通信，可以直接运行协议测试，无需编译引擎。
 

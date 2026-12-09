@@ -45,11 +45,7 @@ Import through the project-name menu → **导入数据…** in Bohrium or **导
 
 </details>
 
-## How Rust fits in
-
-The GIS engine is written in **Rust**. The build fetches a pinned revision of RustGIS, applies the Jingwei Zhitu patches, and compiles it to **WebAssembly**. This is the engine that processes layers and renders the map inside the workbench. TypeScript and JavaScript connect it to the sidebar and the agent's tools. Python supports builds and the DSH service backend. [Pinned RustGIS source](https://github.com/opengeos/RustGIS/tree/6db08fe7203a54d568deeefcc21f6a7dcc38f26a) · [Engine build](dsh/scripts/build_rustgis_web.py)
-
-**Why doesn't Rust appear in GitHub Languages?** This checkout carries our engine changes as patch files. The upstream `.rs` files arrive during the build. GitHub counts languages from files tracked in the repository, so the sidebar shows the plugin source languages while the patches show the Rust changes. [Shared engine patches](dsh/patches) · [Bohrium engine patch](bohrium/integrations/scix/standalone/bohrium-engine.patch)
+## Development
 
 To run the host protocol tests without building the engine:
 

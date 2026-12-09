@@ -1,2 +1,9 @@
 *.patch -whitespace
 *.otf binary
+
+# These engine patches modify Rust source files exclusively.
+dsh/patches/rustgis-file-import.patch linguist-language=Rust linguist-detectable
+dsh/patches/rustgis-layout-picking.patch linguist-language=Rust linguist-detectable
+dsh/patches/rustgis-legend-box.patch linguist-language=Rust linguist-detectable
+dsh/patches/rustgis-render-qa.patch linguist-language=Rust linguist-detectable
+bohrium/integrations/scix/standalone/bohrium-engine.patch linguist-language=Rust linguist-detectable
